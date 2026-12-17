@@ -1141,6 +1141,14 @@ Rules that follow from this:
   a card reader. Not yet verified on hardware: sync over Wi-Fi, the reader's name from the deck's
   profile (`sumitsubo-<profile>.local`), ghosting of the grey pass on cards, the up/down sense of tilt.
 
+**The deck (format 3)**
+
+- `index.bin` gives, per card, where it stands after the lines of the device's log that the
+  desktop had read (`stateLines` in its header), and its place among the new cards. The device
+  replays only the lines after that. `sources.tsv` ends with each source's tags and series.
+- The order of new cards and the target retention are the desktop's decisions; the firmware
+  follows them (`Fixed::order`, `fsrs::setRetention`). Change them there, not here.
+
 **Memory**
 
 - An X3 has about 100 KB of memory free, shared with fonts and the screen. Nothing in

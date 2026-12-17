@@ -21,7 +21,10 @@ namespace fsrs {
 Memory review(const Memory& before, Rating rating, int32_t today);
 // Chance of recalling the item on `today`, 0..1 (0 for a new item).
 float recall(const Memory& m, int32_t today);
-// Days until the next review for a given stability, at 90 % desired retention.
+// Days until the next review for a given stability, at the retention aimed for.
 int32_t interval(float stability);
+// The retention aimed for: 0.90 unless the deck says otherwise. Kept between 0.70 and 0.97.
+void setRetention(double r);
+double retention();
 }  // namespace fsrs
 }  // namespace sumitsubo

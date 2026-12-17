@@ -13,7 +13,7 @@ constexpr int REQUEUE_AFTER = 5;  // a missed card comes back after at least thi
 constexpr int MAX_REPEATS = 2;
 constexpr int MIXUP_WINDOW = 30, MIXUP_MISSES = 2;
 
-constexpr uint32_t INDEX_HEAD = 20, INDEX_REC = 40;
+constexpr uint32_t INDEX_HEAD = 20, INDEX_REC = 56;
 constexpr uint32_t STATE_HEAD = 64, STATE_REC = 32;
 constexpr uint8_t FX_SEEDED = 1, FX_FIRST = 2;                               // Fixed::flags
 constexpr uint8_t ST_SUSPENDED = 1, ST_TOUCHED = 2, ST_RECENT = 4, ST_STARTED = 8;  // State::flags
@@ -94,6 +94,7 @@ struct Study::Header {
 // What one pass over the deck collects.
 struct Study::Scan {
   int source = ALL_SOURCES;
+  uint32_t mask = 0;  // or: any of these sources (a group)
   size_t newCap = 0;  // new cards to keep (the best by order of introduction)
   bool live = false;  // also collect what the reader is told
   std::vector<Entry> due, fresh;
@@ -122,6 +123,9 @@ int Study::priorityOf(const int source) const {
 bool Study::load(const int32_t day) {
   today = day;
   srcs.clear();
+  groupDefs.clear();
+  filter = ALL_SOURCES;
+  filterMask = 0;
   entries.clear();
   queue.clear();
   repeats.clear();
@@ -148,7 +152,9 @@ bool Study::load(const int32_t day) {
     else if (k == "more_count") cfg.moreCount = std::atoi(v.c_str());
     else if (k == "more_new") cfg.moreNew = v;
     else if (k == "contrast_when") cfg.contrastWhen = v;
+    else if (k == "retention") cfg.retention = std::atof(v.c_str());
   }
+  fsrs::setRetention(cfg.retention > 0 ? cfg.retention : 0.9);
   if (cfg.format != DECK_FORMAT) {
     err = cfg.format < DECK_FORMAT ? "This deck is from an older desktop program. Update it, then sync again."
                                    : "This deck was written for a newer firmware. Update this firmware.";
@@ -166,10 +172,27 @@ bool Study::load(const int32_t day) {
       s.addedPct = std::atoi(c[5].c_str()) / 10.0f;
       s.startedBefore = std::atoi(c[6].c_str());
       s.newTotal = std::atoi(c[7].c_str());
+      if (c.size() > 8)
+        for (const auto& tag : split(c[8], '\x1f'))
+          if (!tag.empty()) s.tags.push_back(tag);
+      if (c.size() > 9) s.series = c[9];
       srcs.push_back(s);
     }
     return true;
   });
+  for (size_t i = 0; i < srcs.size() && i < 32; ++i) {  // the groups the sources fall into
+    const auto join = [&](const Group by, const std::string& name) {
+      for (auto& g : groupDefs)
+        if (g.by == by && g.name == name) {
+          g.mask |= 1u << i;
+          return;
+        }
+      groupDefs.push_back(GroupDef{by, name, 1u << i});
+    };
+    for (const auto& tag : srcs[i].tags) join(Group::Tag, tag);
+    if (!srcs[i].series.empty()) join(Group::Series, srcs[i].series);
+  }
+  std::sort(groupDefs.begin(), groupDefs.end(), [](const GroupDef& a, const GroupDef& b) { return a.name < b.name; });
   std::string head;
   if (!store.readAt(INDEX_FILE, 0, INDEX_HEAD, head) || head.compare(0, 4, "SIX1") != 0 ||
       u32(reinterpret_cast<const uint8_t*>(head.data()) + 8) != INDEX_REC) {
@@ -288,7 +311,10 @@ bool Study::rebuild() {
         break;
       }
       block[n] = State{};
-      if (fx.flags & FX_SEEDED) block[n].mem = fx.seed;
+      block[n].mem = fx.seed;  // where the lines of the log counted in the deck have brought it
+      block[n].lastAgainDay = fx.lastAgainDay;
+      block[n].startedDay = fx.startedDay;
+      block[n].againRecent = fx.againRecent;
     }
     if (ok && n) ok = store.writeFile(out, STATE_HEAD + static_cast<uint32_t>(i - n) * STATE_REC, block, n * sizeof(State));
   }
@@ -440,9 +466,11 @@ bool Study::replayTail() {
 // ---- a pass over the deck -----------------------------------------------------------------------------
 bool Study::scan(Scan& s) {
   per.assign(srcs.size(), PerSource{});
+  perGroup.assign(groupDefs.size(), PerSource{});
   tot = Totals{};
   dueTomorrow = 0;
   startedToday = 0;
+  startedSince = 0;
   Reader index(store, INDEX_FILE, INDEX_HEAD), state(store, STATE_FILE, STATE_HEAD), occ(store, OCC_FILE, 4);
   if (!index.ok() || !state.ok() || !occ.ok()) return false;
   const bool needMet = cfg.contrastWhen == "all" || cfg.contrastWhen == "most" || cfg.contrastWhen == "one";
@@ -454,13 +482,11 @@ bool Study::scan(Scan& s) {
   const auto dueLess = [](const Entry& a, const Entry& b) {
     return a.st.mem.dueDay != b.st.mem.dueDay ? a.st.mem.dueDay < b.st.mem.dueDay : a.index < b.index;
   };
-  const auto newLess = [this](const Entry& x, const Entry& y) {
+  // The order of new cards is the desktop's: what the sources marked First need, then the others in turn.
+  const auto newLess = [](const Entry& x, const Entry& y) {
     if (x.first != y.first) return x.first;  // saved in the reader: before everything else
-    const int px = x.kind == Kind::Contrast ? 9 : priorityOf(x.firstSource), py = y.kind == Kind::Contrast ? 9 : priorityOf(y.firstSource);
-    if (px != py) return px < py;
-    if (x.firstSource != y.firstSource) return x.firstSource < y.firstSource;
-    if (x.rank != y.rank) return x.rank < y.rank;
-    return x.index < y.index;
+    const uint32_t ox = x.order ? x.order : UINT32_MAX, oy = y.order ? y.order : UINT32_MAX;
+    return ox != oy ? ox < oy : x.index < y.index;
   };
   const auto keep = [](std::vector<Entry>& heap, const size_t cap, const Entry& e, const auto& less) {
     if (!cap) return;
@@ -486,12 +512,13 @@ bool Study::scan(Scan& s) {
     const Kind kind = fx.kind <= static_cast<uint8_t>(Kind::Listen) ? static_cast<Kind>(fx.kind) : Kind::Unknown;
     const bool seeded = fx.flags & FX_SEEDED, isNew = st.mem.isNew();
     if (st.startedDay == today && !seeded) ++startedToday;  // new cards begun today count against today's number
+    if (st.flags & ST_STARTED) ++startedSince;
     if (st.flags & ST_SUSPENDED) continue;
     const bool supported = kind != Kind::Listen && kind != Kind::Unknown;
     const bool wordLike = kind == Kind::Word || kind == Kind::Colloc;
     const int firstSlot = slotOf(fx.firstSource);
     uint32_t in = firstSlot >= 0 && firstSlot < 32 ? 1u << firstSlot : 0;
-    bool inFilter = s.source == ALL_SOURCES || fx.firstSource == s.source;
+    bool inFilter = (s.source == ALL_SOURCES && !s.mask) || (s.source != ALL_SOURCES && fx.firstSource == s.source);
     const float recall = kind == Kind::Word && !isNew ? fsrs::recall(st.mem, today) : 0;
     for (int k = 0; k < fx.occCount; ++k) {
       const int slot = slotOf(pairs[k * 2]);
@@ -500,9 +527,19 @@ bool Study::scan(Scan& s) {
       if (slot == filterSlot) inFilter = true;
       if (kind == Kind::Word && !isNew) per[static_cast<size_t>(slot)].expected += pairs[k * 2 + 1] * static_cast<double>(recall);
     }
+    if (s.mask && (in & s.mask)) inFilter = true;
     if (wordLike && firstSlot >= 0) {
-      if (st.flags & ST_STARTED) ++per[static_cast<size_t>(firstSlot)].started;
-      if (isNew) ++per[static_cast<size_t>(firstSlot)].remaining;
+      const auto count = [&](PerSource& p) {
+        if (st.flags & ST_STARTED) ++p.started;
+        if (isNew) {
+          ++p.remaining;
+          p.lastOrder = std::max(p.lastOrder, fx.order);
+        }
+      };
+      count(per[static_cast<size_t>(firstSlot)]);
+      if (firstSlot < 32)
+        for (size_t g = 0; g < groupDefs.size(); ++g)
+          if (groupDefs[g].mask >> firstSlot & 1) count(perGroup[g]);
     }
     if (kind == Kind::Word) {
       if (isNew) ++tot.fresh;
@@ -522,9 +559,12 @@ bool Study::scan(Scan& s) {
     if (!supported) continue;
     if (!isNew && st.mem.dueDay == today + 1) ++dueTomorrow;
     const bool isDue = !isNew && st.mem.dueDay <= today;
-    if (isDue)
+    if (isDue) {
       for (size_t slot = 0; slot < per.size() && slot < 32; ++slot)
         if (in >> slot & 1) ++per[slot].reviewsToday;
+      for (size_t g = 0; g < groupDefs.size(); ++g)
+        if (in & groupDefs[g].mask) ++perGroup[g].reviewsToday;
+    }
     if (!inFilter || (!isDue && !isNew)) continue;
     if (isNew && kind == Kind::Contrast) {  // a contrast card waits until its members call for it
       if (cfg.contrastWhen == "never") continue;
@@ -547,8 +587,7 @@ bool Study::scan(Scan& s) {
     e.offset = fx.offset;
     e.item = fx.item;
     e.sources = in;
-    e.rank = fx.rank;
-    e.firstSource = fx.firstSource;
+    e.order = fx.order;
     e.kind = kind;
     e.seeded = seeded;
     e.first = fx.flags & FX_FIRST;
@@ -618,10 +657,13 @@ void Study::refresh() {
   readyMore = 0;
   if (!scan(s)) return;
   choose(s, std::min<int>(SESSION_NEW, std::max(0, cfg.dailyNew - startedToday)), ready, all, readyMore);
-  for (const auto& e : ready)
-    if (e.st.mem.isNew())
-      for (size_t slot = 0; slot < per.size() && slot < 32; ++slot)
-        if (e.sources >> slot & 1) ++per[slot].newToday;
+  for (const auto& e : ready) {
+    if (!e.st.mem.isNew()) continue;
+    for (size_t slot = 0; slot < per.size() && slot < 32; ++slot)
+      if (e.sources >> slot & 1) ++per[slot].newToday;
+    for (size_t g = 0; g < groupDefs.size(); ++g)
+      if (e.sources & groupDefs[g].mask) ++perGroup[g].newToday;
+  }
   upToDate = true;
 }
 
@@ -636,11 +678,9 @@ Counts Study::counts(const int source) {
   Counts c;
   std::vector<Entry> out;
   int more = 0;
-  const std::vector<PerSource> keepPer = per;  // a pass for one source leaves the figures for all as they were
-  const Totals keepTot = tot;
-  const int keepTomorrow = dueTomorrow;
   if (scan(s)) choose(s, std::min<int>(SESSION_NEW, std::max(0, cfg.dailyNew - startedToday)), out, c, more);
-  if (upToDate) per = keepPer, tot = keepTot, dueTomorrow = keepTomorrow;
+  upToDate = false;  // the pass counted this source's new cards, not everyone's
+  ready.clear();
   return c;
 }
 
@@ -657,12 +697,29 @@ void Study::take(std::vector<Entry>& chosen, const int more) {
   hasUndo = false;
 }
 
+void Study::session(Scan& s) const {
+  s.source = filter;
+  s.mask = filterMask;
+  s.newCap = std::min<size_t>(SESSION_NEW, static_cast<size_t>(std::max(0, cfg.dailyNew)) + NEW_MARGIN);
+}
+
 void Study::start(const int source) {
   filter = source;
+  filterMask = 0;
+  begin();
+}
+
+void Study::startGroup(const uint32_t mask) {
+  filter = ALL_SOURCES;
+  filterMask = mask;
+  begin();
+}
+
+void Study::begin() {
   sum = Summary{};
   queue.clear();
   doneBefore = 0;
-  if (source == ALL_SOURCES) {
+  if (!partial()) {
     refresh();
     take(ready, readyMore);
     return;
@@ -670,21 +727,19 @@ void Study::start(const int source) {
   ready.clear();
   std::vector<Entry>().swap(ready);
   Scan s;
-  s.source = source;
-  s.newCap = std::min<size_t>(SESSION_NEW, static_cast<size_t>(std::max(0, cfg.dailyNew)) + NEW_MARGIN);
+  session(s);
   std::vector<Entry> out;
   Counts c;
   int more = 0;
   if (scan(s)) choose(s, std::min<int>(SESSION_NEW, std::max(0, cfg.dailyNew - startedToday)), out, c, more);
-  upToDate = false;  // the pass kept this source's cards, not everyone's
+  upToDate = false;  // the pass kept this session's cards, not everyone's
   take(out, more);
 }
 
 // The cards held are done and more are due: the next batch.
 bool Study::refill() {
   Scan s;
-  s.source = filter;
-  s.newCap = std::min<size_t>(SESSION_NEW, static_cast<size_t>(std::max(0, cfg.dailyNew)) + NEW_MARGIN);
+  session(s);
   std::vector<Entry> out;
   Counts c;
   int more = 0;
@@ -703,7 +758,7 @@ bool Study::refill() {
 
 bool Study::addNew(const int n) {
   Scan s;
-  s.source = filter;
+  session(s);
   s.newCap = std::min<size_t>(SESSION_NEW, static_cast<size_t>(std::max(0, n)) + NEW_MARGIN);
   if (pos >= queue.size()) {  // the cards held are done: let them go before the pass
     doneBefore += queue.size();
@@ -889,7 +944,7 @@ Summary Study::summary() {
   refresh();
   Summary s = sum;
   s.dueTomorrow = dueTomorrow;
-  if (filter != ALL_SOURCES) {
+  if (partial()) {
     s.leftElsewhere = all.reviews;
     s.newElsewhere = all.fresh;
   }
@@ -901,10 +956,18 @@ Totals Study::totals() {
   return tot;
 }
 
+// The day by which the last new card counted in `p` is introduced, at today's pace; 0 when none is left.
+// A card's place is among the cards that were new when the deck was written; those started since
+// are no longer ahead of it.
+int Study::lastNewDay(const PerSource& p) const {
+  if (!p.remaining || cfg.dailyNew <= 0) return 0;
+  const int ahead = std::max(1, static_cast<int>(p.lastOrder) - startedSince);
+  return today + (ahead + cfg.dailyNew - 1) / cfg.dailyNew - 1;
+}
+
 std::vector<SourceStats> Study::sources() {
   refresh();
   std::vector<SourceStats> out;
-  int ahead = 0;  // new word cards in sources that come first
   std::vector<size_t> order(srcs.size());
   for (size_t i = 0; i < order.size(); ++i) order[i] = i;
   std::stable_sort(order.begin(), order.end(), [&](const size_t a, const size_t b) { return srcs[a].priority < srcs[b].priority; });
@@ -913,13 +976,48 @@ std::vector<SourceStats> Study::sources() {
     const PerSource p = i < per.size() ? per[i] : PerSource{};
     SourceStats st;
     st.source = s;
+    st.mask = i < 32 ? 1u << i : 0;
     st.started = p.started + s.startedBefore;
     st.newTotal = s.newTotal;
     st.readablePct = s.total ? static_cast<int>(100.0 * (s.fixed + p.expected) / s.total + 0.5) : 0;
     st.reviewsToday = p.reviewsToday;
     st.newToday = p.newToday;
-    ahead += p.remaining;
-    st.lastNewDay = p.remaining && cfg.dailyNew > 0 ? today + (ahead + cfg.dailyNew - 1) / cfg.dailyNew - 1 : 0;
+    st.lastNewDay = lastNewDay(p);
+    out.push_back(st);
+  }
+  return out;
+}
+
+std::vector<SourceStats> Study::groups(const Group by) {
+  refresh();
+  std::vector<SourceStats> out;
+  for (size_t g = 0; g < groupDefs.size(); ++g) {
+    const GroupDef& def = groupDefs[g];
+    if (def.by != by) continue;
+    const PerSource p = g < perGroup.size() ? perGroup[g] : PerSource{};
+    SourceStats st;
+    st.source.title = def.name;
+    st.mask = def.mask;
+    double total = 0, readable = 0, added = 0;
+    int best = 3;
+    for (size_t i = 0; i < srcs.size() && i < 32; ++i) {
+      if (!(def.mask >> i & 1)) continue;
+      const Source& s = srcs[i];
+      total += s.total;
+      readable += s.fixed + (i < per.size() ? per[i].expected : 0);
+      added += s.addedPct * s.total;
+      st.started += s.startedBefore;
+      st.newTotal += s.newTotal;
+      best = std::min(best, s.priority);
+    }
+    st.source.priority = best;
+    st.source.total = static_cast<uint32_t>(total);
+    st.source.addedPct = total > 0 ? static_cast<float>(added / total) : 0;
+    st.readablePct = total > 0 ? static_cast<int>(100.0 * readable / total + 0.5) : 0;
+    st.started += p.started;
+    st.reviewsToday = p.reviewsToday;
+    st.newToday = p.newToday;
+    st.lastNewDay = lastNewDay(p);
     out.push_back(st);
   }
   return out;
@@ -979,10 +1077,13 @@ void Study::writeLive() {
   upToDate = false;
   if (!scan(s)) return;
   choose(s, std::min<int>(SESSION_NEW, std::max(0, cfg.dailyNew - startedToday)), ready, all, readyMore);
-  for (const auto& e : ready)
-    if (e.st.mem.isNew())
-      for (size_t slot = 0; slot < per.size() && slot < 32; ++slot)
-        if (e.sources >> slot & 1) ++per[slot].newToday;
+  for (const auto& e : ready) {
+    if (!e.st.mem.isNew()) continue;
+    for (size_t slot = 0; slot < per.size() && slot < 32; ++slot)
+      if (e.sources >> slot & 1) ++per[slot].newToday;
+    for (size_t g = 0; g < groupDefs.size(); ++g)
+      if (e.sources & groupDefs[g].mask) ++perGroup[g].newToday;
+  }
   upToDate = true;
   std::vector<uint64_t> started, mature;
   started.swap(s.started);

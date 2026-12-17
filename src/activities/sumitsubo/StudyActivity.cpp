@@ -120,6 +120,8 @@ void StudyActivity::figures() {
   doneSummary = study.summary();
   wordTotals = study.totals();
   sourceRows = study.sources();
+  tagRows = study.groups(sumitsubo::Study::Group::Tag);
+  seriesRows = study.groups(sumitsubo::Study::Group::Series);
 }
 
 void StudyActivity::onExit() {
@@ -224,10 +226,12 @@ void StudyActivity::loop() {
         screen = Screen::Options;
       } else if (shortPress[B_CONFIRM] || shortPress[B_RIGHT]) {
         study.start();
+        sessionName.clear();
         offeredMore = false;
         nextCard();
       } else if (shortPress[B_LEFT]) {
         sourceCursor = 0;
+        sourcePage = 0;
         screen = Screen::Sources;
       }
       break;
@@ -246,12 +250,20 @@ void StudyActivity::loop() {
       }
       break;
     case Screen::Sources: {
-      const int n = static_cast<int>(sourceRows.size());
+      if (shortPress[B_RIGHT] || shortPress[B_LEFT]) {  // sources, by tag, by series
+        sourcePage = (sourcePage + (shortPress[B_RIGHT] ? 1 : 2)) % 3;
+        sourceCursor = 0;
+        redraw = true;
+      }
+      const int n = static_cast<int>(rows().size());
       if (shortPress[B_BACK]) screen = Screen::Today;
       if (shortPress[B_DOWN] && sourceCursor + 1 < n) ++sourceCursor, redraw = true;
       if (shortPress[B_UP] && sourceCursor > 0) --sourceCursor, redraw = true;
       if (shortPress[B_CONFIRM] && n) {
-        study.start(sourceRows[static_cast<size_t>(sourceCursor)].source.id);
+        const auto& row = rows()[static_cast<size_t>(sourceCursor)];
+        sessionName = row.source.title;
+        if (sourcePage == 0) study.start(row.source.id);
+        else study.startGroup(row.mask);
         offeredMore = false;
         nextCard();
       }
@@ -349,8 +361,9 @@ void StudyActivity::loop() {
         screen = Screen::Sources;
       } else if (shortPress[B_RIGHT]) {
         const auto s = doneSummary;
-        if (study.sessionSource() != sumitsubo::ALL_SOURCES && s.leftElsewhere + s.newElsewhere > 0) {
+        if (study.partial() && s.leftElsewhere + s.newElsewhere > 0) {
           study.start();  // go on into the other sources
+          sessionName.clear();
           nextCard();
         } else if (study.settings().moreNew == "free" || (study.settings().moreNew == "once" && !offeredMore)) {
           offeredMore = true;
@@ -962,9 +975,9 @@ void StudyActivity::drawDone() const {
   const int w = renderer.getScreenWidth() - 2 * SIDE;
   drawHeader("STUDY", clock(true));
   const auto s = doneSummary;
-  const bool one = study.sessionSource() != sumitsubo::ALL_SOURCES;
+  const bool one = study.partial();
   int y = HEADER_H + 36;
-  y = drawWrapped(WORD_FONT, one ? "Done with " + sourceTitle(study.sessionSource()) + "." : "Done for today.", SIDE, y, w, 3, true);
+  y = drawWrapped(WORD_FONT, one ? "Done with " + sessionName + "." : "Done for today.", SIDE, y, w, 3, true);
   y += 22;
   const int lineH = renderer.getLineHeight(TEXT_FONT) + 6;
   renderer.drawText(TEXT_FONT, SIDE, y, (std::to_string(s.cards) + " cards").c_str());
@@ -994,10 +1007,13 @@ void StudyActivity::drawDone() const {
 
 void StudyActivity::drawSources() const {
   const int w = renderer.getScreenWidth() - 2 * SIDE;
-  const int n = static_cast<int>(sourceRows.size());
+  const auto& list = rows();
+  const int n = static_cast<int>(list.size());
   const int page = sourceCursor / SOURCES_PER_PAGE, first = page * SOURCES_PER_PAGE;
   const int lastShown = std::min(n, first + SOURCES_PER_PAGE);
-  drawHeader("SOURCES", n ? std::to_string(first + 1) + " - " + std::to_string(lastShown) + " of " + std::to_string(n) : "");
+  static const char* const names[3] = {"SOURCES", "BY TAG", "BY SERIES"};
+  static const char* const shorter[3] = {"Sources", "By tag", "By series"};
+  drawHeader(names[sourcePage], n ? std::to_string(first + 1) + " - " + std::to_string(lastShown) + " of " + std::to_string(n) : "");
   const auto t = wordTotals;
   int y = HEADER_H + 10;
   renderer.drawText(RUBY_FONT, SIDE, y,
@@ -1006,13 +1022,13 @@ void StudyActivity::drawSources() const {
   renderer.fillRect(SIDE, y, w, 2);
   const int rowH = 126;
   for (int i = first; i < lastShown; ++i) {
-    const auto& s = sourceRows[static_cast<size_t>(i)];
+    const auto& s = list[static_cast<size_t>(i)];
     const bool on = i == sourceCursor;
     if (on) renderer.fillRect(SIDE - 8, y + 2, w + 16, rowH - 2);
     const bool ink = !on;
     const std::string pct = std::to_string(s.readablePct) + "%";
     const int pw = renderer.getTextWidth(WORD_FONT, pct.c_str(), EpdFontFamily::BOLD);
-    const char* tag = s.source.priority == 1 ? "  [First]" : s.source.priority == 3 ? "  [Later]" : "";
+    const char* tag = sourcePage != 0 ? "" : s.source.priority == 1 ? "  [First]" : s.source.priority == 3 ? "  [Later]" : "";
     renderer.drawText(TEXT_FONT, SIDE, y + 16, renderer.truncatedText(TEXT_FONT, (s.source.title + tag).c_str(), w - pw - 90, EpdFontFamily::BOLD).c_str(), ink,
                       EpdFontFamily::BOLD);
     renderer.drawText(WORD_FONT, SIDE + w - pw - 66, y + 8, pct.c_str(), ink, EpdFontFamily::BOLD);
@@ -1033,5 +1049,9 @@ void StudyActivity::drawSources() const {
     y += rowH;
     renderer.drawLine(SIDE, y, SIDE + w, y);
   }
-  drawFooter("Back", "Study this", "", "", "Side Up / Down|move, and turn the page");
+  if (!n)
+    drawWrapped(TEXT_FONT, sourcePage == 1 ? "No source has a tag yet. Give your sources tags in the desktop program, then sync."
+                                           : "No source is in a series yet. Set a series on a source's page in the desktop program, then sync.",
+                SIDE, y + 30, w, 4);
+  drawFooter("Back", n ? "Study this" : "", shorter[(sourcePage + 2) % 3], shorter[(sourcePage + 1) % 3], "Side Up / Down|move, and turn the page");
 }

@@ -37,6 +37,16 @@ device only knows the date after it has been on Wi-Fi once.
 open **Sources** to see each source (how readable it is now, how many of its new words you have
 started) and study one source only.
 
+Beside the list of sources there are two more pages, reached with **Left** and **Right**: **By
+tag** and **By series**. Each row takes together the sources that carry a tag, or belong to a
+series, as set in the desktop program: how readable they are as a whole, and today's cards. A
+source with several tags is in each of them. **Confirm** studies the whole group.
+
+New cards come in the order the desktop program gives them: first the words that the sources
+marked First need, the most frequent in those sources first, then the other sources in turn, a
+card from each at a time. The number per day and the retention you aim for are set there too
+(Reader, Study settings).
+
 A card shows its front; you recall the answer; you show it and say how it went. A card you
 answered Again comes back later in the same session, twice at most. When the queue is empty,
 **Done** offers more new cards or, if you studied one source, the rest.
@@ -52,7 +62,7 @@ Leave at any time. What you did is saved after every answer.
 | Card, answer | **Right**: Good. **Left**: Again. **Side Up**: Easy. **Side Down**: Hard. **Confirm**: all senses, when the definition did not fit |
 | Card, either side | **Back**: take back the last answer, or leave when there is none to take back. Hold **Back**: bad sentence. Hold **Confirm**: card menu. Hold **Side Down**: hide or show the button hints |
 | All senses | **Right** or **Side Down**: more. **Left** or **Side Up**: back to the first. **Confirm** or **Back**: the card |
-| Sources | **Side Up / Down**: move. **Confirm**: study that source. **Back**: Today |
+| Sources | **Side Up / Down**: move. **Confirm**: study that source, tag or series. **Left / Right**: Sources, By tag, By series. **Back**: Today |
 | Done | **Right**: more new cards, or carry on into the other sources. **Left**: Sources. **Confirm** or **Back**: Home |
 | Options | **Side Up / Down**: move. **Confirm**: change. **Back**: Today |
 
@@ -171,7 +181,7 @@ Transfer, with `sumitsubo sync http://127.0.0.1:8080`.
 ## If something is wrong
 
 - **"No deck on the card."** Run `sumitsubo card-setup` or `sumitsubo sync` with the card in the computer.
-- **"This deck is from an older desktop program."** Update the desktop program (0.8.4 or later), then sync again.
+- **"This deck is from an older desktop program."** Update the desktop program (0.10.0 or later), then sync again.
 - **"Reading your deck..." stays for a while.** After a sync the device prepares its own record of
   where each card stands; with a deck of ten thousand cards this takes some seconds, once.
 - **Kanji show as boxes.** The fonts are missing from the card: run `sumitsubo card-setup` again.

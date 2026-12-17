@@ -7,7 +7,7 @@
 
 namespace sumitsubo {
 
-constexpr int DECK_FORMAT = 2;  // 2: index.bin and occ.bin
+constexpr int DECK_FORMAT = 3;  // 3: the index carries each card's present state and the order of new cards
 constexpr const char* DECK_DIR = "/sumitsubo/deck";
 // Every verdict and mark, appended in the order they happened. The desktop reads this file.
 constexpr const char* LOG_FILE = "/sumitsubo/log/events.csv";
@@ -60,6 +60,8 @@ struct Source {
   float addedPct = 0;      // readable when the source was added
   int startedBefore = 0;   // new words already started when the deck was written
   int newTotal = 0;
+  std::vector<std::string> tags;  // as on the desktop, e.g. "physics/remote sensing"
+  std::string series;
 };
 struct Settings {
   int format = 0;
@@ -70,6 +72,7 @@ struct Settings {
   int moreCount = 5;
   std::string moreNew = "once";  // never, once, free
   std::string contrastWhen = "mixup";
+  double retention = 0.9;
 };
 
 std::vector<std::string> split(const std::string& s, char sep);

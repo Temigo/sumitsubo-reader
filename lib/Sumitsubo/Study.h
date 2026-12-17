@@ -35,7 +35,8 @@ struct Summary {
   int leftElsewhere = 0, newElsewhere = 0;  // after a one-source session
 };
 struct SourceStats {
-  Source source;
+  Source source;       // for a group: its name as the title, id 0
+  uint32_t mask = 0;   // for a group: its sources, a bit each in the order of sources.tsv
   int readablePct = 0;
   int started = 0, newTotal = 0;
   int reviewsToday = 0, newToday = 0;
@@ -64,10 +65,16 @@ class Study {
   // These go through the deck once when something has changed since they were last asked.
   Counts counts(int source = ALL_SOURCES);
   std::vector<SourceStats> sources();
+  // The same figures for sources taken together: one row per tag, or per series. A source with
+  // several tags is in each of them. Only the first 32 sources of the deck can be in a group.
+  enum class Group { Tag, Series };
+  std::vector<SourceStats> groups(Group by);
   Totals totals();
 
   // A session over everything, or over the cards whose word occurs in one source.
   void start(int source = ALL_SOURCES);
+  void startGroup(uint32_t mask);  // the cards whose word occurs in any of these sources
+  bool partial() const { return filter != ALL_SOURCES || filterMask != 0; }  // the session is not over everything
   bool finished() const { return pos >= queue.size() && moreDue == 0; }
   int position() const { return static_cast<int>(doneBefore + pos) + 1; }
   int length() const { return static_cast<int>(doneBefore + queue.size()) + moreDue; }
@@ -99,9 +106,12 @@ class Study {
     uint64_t id = 0;
     uint32_t offset = 0;  // of its line in cards.tsv
     int32_t item = 0;
-    Memory seed;
+    Memory seed;  // where the card stands after the lines of the log the deck answers for
     uint16_t rank = 0, firstSource = 0;
     uint8_t kind = 0, flags = 0, occCount = 0, memberCount = 0;
+    int32_t lastAgainDay = 0, startedDay = 0;
+    uint32_t order = 0;  // its place among the new cards, from 1; 0 = not new when the deck was written
+    uint8_t againRecent = 0, spare[3] = {0, 0, 0};
   };
   // One card in state.bin.
   struct State {
@@ -117,7 +127,7 @@ class Study {
     uint32_t index = 0, offset = 0;
     int32_t item = 0;
     uint32_t sources = 0;  // bit per source it occurs in, in the order of sources.tsv (the first 32)
-    uint16_t rank = 0, firstSource = 0;
+    uint32_t order = 0;    // among the new cards
     Kind kind = Kind::Unknown;
     bool seeded = false, first = false;
     State st;
@@ -129,7 +139,13 @@ class Study {
   };
   struct PerSource {
     int started = 0, remaining = 0, reviewsToday = 0, newToday = 0;
+    uint32_t lastOrder = 0;  // the place of its last new card
     double expected = 0;
+  };
+  struct GroupDef {
+    Group by;
+    std::string name;
+    uint32_t mask = 0;
   };
   struct Scan;
   struct Header;
@@ -146,7 +162,10 @@ class Study {
   size_t pos = 0, doneBefore = 0;
   int moreDue = 0;  // reviews due beyond the ones held
   int32_t today = 0, lastLogDay = 0;
-  int filter = ALL_SOURCES, sentence = 0, startedToday = 0;
+  int filter = ALL_SOURCES, sentence = 0, startedToday = 0, startedSince = 0;
+  uint32_t filterMask = 0;
+  std::vector<GroupDef> groupDefs;
+  std::vector<PerSource> perGroup;
   Summary sum;
   Step last;
   bool hasUndo = false, fromState = false, dirty = false;
@@ -171,6 +190,9 @@ class Study {
   void refresh();
   bool refill();
   void take(std::vector<Entry>& chosen, int more);
+  void session(Scan& s) const;
+  void begin();
+  int lastNewDay(const PerSource& p) const;
   bool save(const Entry& e);
   int slotOf(int source) const;
   int priorityOf(int source) const;

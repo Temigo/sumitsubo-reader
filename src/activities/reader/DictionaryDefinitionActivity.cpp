@@ -410,7 +410,12 @@ bool DictionaryDefinitionActivity::inStudy() {  // Sumitsubo
 
 void DictionaryDefinitionActivity::saveSentence() {
   if (!showingEntry()) return;
-  if (inStudy()) return;  // Sumitsubo: it has a card already
+  if (inStudy()) {  // Sumitsubo: it has a card already, and the button says why nothing is saved
+    studyNote_ = "Already in Study";
+    studyNoteUntil_ = millis() + 2500;
+    requestUpdate();
+    return;
+  }
   auto& draft = entries[currentEntry].draft;
   if (!draft.valid()) return;
   draft.card.date = sentencemining::today();  // the day of the save, not of the lookup
@@ -420,11 +425,19 @@ void DictionaryDefinitionActivity::saveSentence() {
                                                      SETTINGS.miningCards == CrossPointSettings::MINING_WORD_CARDS);
   if (result == sentencemining::SaveResult::Saved) BookStats::addCounts(draft.bookPath.c_str(), 0, 1);
   miningFeedback_.record(result != sentencemining::SaveResult::Failed, millis());
+  if (result == sentencemining::SaveResult::Saved) {  // Sumitsubo: the card is made by the desktop program
+    studyNote_ = "Saved. In Study after the next sync.";
+    studyNoteUntil_ = millis() + 3500;
+  }
   requestUpdate();
 }
 
 void DictionaryDefinitionActivity::loop() {
   if (miningFeedback_.popupExpired(millis())) requestUpdate();
+  if (studyNote_ && millis() >= studyNoteUntil_) {  // Sumitsubo
+    studyNote_ = nullptr;
+    requestUpdate();
+  }
   // One word per tick; input below still runs every tick, so Back closes the view at once.
   if (more.next && !RenderLock::peek()) {
     fetchMoreEntries();
@@ -585,7 +598,7 @@ void DictionaryDefinitionActivity::render(RenderLock&&) {
   scope.endScanAndPrewarm();
   drawBody(fontId, layout.body.x, layout.body.y);
   nestedHost.drawCursor(renderer);
-  DictionaryPanel::drawPopup(renderer, layout, nestedHost.popupText(miningFeedback_.popupText(millis())));
+  DictionaryPanel::drawPopup(renderer, layout, nestedHost.popupText(studyNote_ ? studyNote_ /* Sumitsubo */ : miningFeedback_.popupText(millis())));
 
   const bool hasPrev = onLoadingPage ? !entries.empty() : currentPage > 0 || currentEntry > 0;
   const bool hasNext =

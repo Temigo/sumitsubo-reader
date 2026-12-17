@@ -167,6 +167,8 @@ class DictionaryDefinitionActivity final : public Activity {
   StrId emptyMessage = StrId::STR_NO_MATCH;
   void fetchMoreEntries();
   static void prepareDraft(Entry& entry);
+  const char* studyNote_ = nullptr;  // Sumitsubo: a line shown for a moment about Study
+  unsigned long studyNoteUntil_ = 0;
   DictionaryPanel::MiningFeedback miningFeedback_;
   // Sumitsubo: a word that has a card in Study is not saved again.
   std::string studyWord_;

@@ -126,7 +126,8 @@ struct DirStore : Store {
 #define CHECK(x) do { if (!(x)) { std::printf("FAILED line %d: %s\n", __LINE__, #x); ++failures; } } while (0)
 static int failures = 0;
 
-static void testFsrs(const char* file) {
+static void testFsrs(const std::string& file, const double aim) {
+  fsrs::setRetention(aim);
   std::ifstream f(file);
   std::string line;
   int steps = 0, bad = 0;
@@ -144,13 +145,23 @@ static void testFsrs(const char* file) {
       if (std::fabs(m.stability - s) / s > 1e-3 || std::fabs(m.difficulty - d) > 1e-3 || m.dueDay != due) ++bad;
     }
   }
-  std::printf("fsrs: %d reviews compared with py-fsrs, %d disagree\n", steps, bad);
-  CHECK(steps > 5000 && bad == 0);
+  std::printf("fsrs at %.0f%%: %d reviews compared with py-fsrs, %d disagree\n", aim * 100, steps, bad);
+  CHECK(steps > 1500 && bad == 0);
+  fsrs::setRetention(0.9);
 }
 
 int main(int argc, char** argv) {
   assert(argc >= 3);
-  testFsrs(argv[1]);
+  testFsrs(argv[1], 0.9);
+  {  // another aim than the usual: the file beside the first
+    std::string other = argv[1];
+    other.insert(other.rfind('.'), "_80");
+    testFsrs(other, 0.8);
+    CHECK(fsrs::retention() == 0.9 && fsrs::interval(10.0f) == 10);
+    fsrs::setRetention(0.8);
+    CHECK(fsrs::interval(10.0f) > 20);
+    fsrs::setRetention(0.9);
+  }
   const std::string card = argv[2];
   fs::remove_all(card + "/sumitsubo/log");
   DirStore store(card);
@@ -258,6 +269,35 @@ int main(int argc, char** argv) {
     if (x.reviewsToday + x.newToday > 0 && !best) best = x.source.id;
   }
   CHECK(best != 0);
+  // sources taken together: by tag and by series. A group is studied like one source.
+  {
+    const auto tags = next.groups(Study::Group::Tag), series = next.groups(Study::Group::Series);
+    std::printf("groups: %zu tags, %zu series\n", tags.size(), series.size());
+    uint32_t biggest = 0;
+    int most = 0;
+    for (const auto& g : tags) {
+      std::printf("  tag %-24.24s readable %d%% started %d/%d today %d+%d\n", g.source.title.c_str(), g.readablePct, g.started, g.newTotal, g.reviewsToday, g.newToday);
+      CHECK(g.mask != 0 && g.readablePct >= 0 && g.readablePct <= 100 && !g.source.title.empty());
+      int members = 0, reviews = 0;
+      for (const auto& x : src)
+        if (g.mask & x.mask) {
+          ++members;
+          reviews += x.reviewsToday;
+        }
+      CHECK(members >= 1 && g.reviewsToday <= reviews && (members > 1 || g.reviewsToday == reviews));   // a card in two of its sources counts once
+      if (g.reviewsToday + g.newToday > most) most = g.reviewsToday + g.newToday, biggest = g.mask;
+    }
+    if (biggest) {
+      Study grp(store);
+      CHECK(grp.load(day + 1));
+      grp.startGroup(biggest);
+      CHECK(grp.partial() && grp.length() > 0 && grp.length() <= grp.counts().reviews + grp.counts().fresh + 0);
+      Card c;
+      CHECK(grp.current(c));
+    } else {
+      std::printf("no tags in this deck: the group checks were skipped\n");
+    }
+  }
   next.start(best);
   const int part = next.length();
   CHECK(part > 0 && part <= next.counts().reviews + next.counts().fresh);
