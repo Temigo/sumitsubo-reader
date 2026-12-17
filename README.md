@@ -15,8 +15,10 @@ The device schedules and shows them; a sync carries reviews one way and the deck
   <img src="docs/images/sumitsubo/study-sources.png" width="190" alt="Sources: how readable each one is today">
 </p>
 
-> **Status: early.** Everything here runs in the desktop simulator, as an Xteink X3. It has not yet
-> run on a device. Expect rough edges, and please report what you find.
+> **Status: early, and working on an Xteink X3.** Study, Word Lookup and syncing through a card
+> reader have been used on a real X3 with a deck of about 12,000 cards. Syncing over Wi-Fi, tilt
+> and the other boards have only been tried in the desktop simulator. Expect rough edges, and
+> please report what you find.
 
 Everything in Matcha Reader is still here and works as before: vertical Japanese text, word
 lookup, sentence mining, manga, reading insights. See Matcha's [User Guide](USER_GUIDE.md).
@@ -86,14 +88,17 @@ uv venv --python 3.13 .venv                  # 3.13, not 3.14: PlatformIO cannot
 uv pip install pip https://github.com/pioarduino/platformio-core/archive/refs/tags/v6.2.0.post1.zip
 
 uv run pio run                               # build for the Xteink X3 and X4 (the default)
-uv run pio run -t upload                     # flash, with the device connected by USB-C and awake
+uv run pio run -t upload                     # flash, with the device awake and on its USB cable (the X3: the magnetic one)
 ```
 
 The first build downloads the ESP32 toolchain and libraries (several minutes, a few hundred
 megabytes, kept in `~/.platformio`). The firmware is then `.pio/build/default/firmware.bin`.
 
 - **Other boards:** `uv run pio run -e x4pro`, `-e x4c`, `-e sticky`, `-e papermono`. Study has
-  only been tried, in the simulator, as an X3.
+  been used on an X3 only.
+- **The first time on a new X3**, flash an official CrossPoint release from the browser tool below
+  before this firmware (it sets up the device's storage layout, and can save a copy of the
+  original firmware first).
 - **Flashing from a browser instead:** open the [CrossPoint flash tool](https://crosspointreader.com/#flash-tools),
   select your device, click **Custom .bin** and choose `firmware.bin`.
 - **USB-locked devices** must be [unlocked first](https://github.com/crosspoint-reader/crosspoint-reader#usb-locked-devices-xteink-unlocker).

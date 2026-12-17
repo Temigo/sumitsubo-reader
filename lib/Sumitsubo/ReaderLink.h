@@ -27,7 +27,9 @@ constexpr size_t MAX_FILTER_BYTES = 16 * 1024;  // a filter is held in memory wh
 class WordFilter {
  public:
   bool parse(const std::string& file);
+  bool load(Store& store, const std::string& path);  // as parse, without holding the file as well
   bool has(std::string_view key) const;
+  static bool inFile(Store& store, const std::string& path, std::string_view key);  // without loading it
   bool loaded() const { return !bits.empty(); }
   void clear() { std::vector<uint8_t>().swap(bits); }
   static uint64_t hash(std::string_view key);
@@ -49,6 +51,12 @@ struct Prefs {
   static Prefs load(Store& store);
   bool save(Store& store) const;
 };
+
+// The reader's name on the network: "sumitsubo", or "sumitsubo-<profile>" when the deck on the card
+// was written from a named profile of the desktop program, so that two readers on one network can
+// be told apart (http://sumitsubo-<profile>.local).
+std::string readerName(Store& store);
+std::string readerNameFor(std::string_view profile);
 
 extern bool studyWantsTilt;  // Study is in front and wants the tilt sensor read (see main.cpp)
 

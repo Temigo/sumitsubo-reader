@@ -7,17 +7,19 @@
 
 namespace sumitsubo {
 
-constexpr int DECK_FORMAT = 1;
+constexpr int DECK_FORMAT = 2;  // 2: index.bin and occ.bin
 constexpr const char* DECK_DIR = "/sumitsubo/deck";
 // Every verdict and mark, appended in the order they happened. The desktop reads this file.
 constexpr const char* LOG_FILE = "/sumitsubo/log/events.csv";
-constexpr const char* STATE_FILE = "/sumitsubo/log/state.tsv";  // where the log had brought every card, so it is not replayed from the start
+constexpr const char* INDEX_FILE = "/sumitsubo/deck/index.bin";  // a fixed record per card, to schedule from
+constexpr const char* OCC_FILE = "/sumitsubo/deck/occ.bin";      // per card: its occurrences, a contrast card's members
+constexpr const char* STATE_FILE = "/sumitsubo/log/state.bin";   // where every card stands: a fixed record per card, changed in place
 // What the reviews since the last sync changed for the reader: written by Study, read by ReaderLink.
 // First line "1 <tab> deck signature"; then "B <tab> source <tab> readable %", "N <tab> a written
 // form that is no longer new", "K <tab> base <tab> reading" for furigana no longer needed.
 constexpr const char* LIVE_FILE = "/sumitsubo/log/live.tsv";
 constexpr const char* FORMS_FILE = "/sumitsubo/deck/forms.tsv";  // from the desktop: see device.py, write_reader_link
-constexpr size_t MAX_LIVE_BYTES = 48 * 1024;
+constexpr size_t MAX_LIVE_BYTES = 8 * 1024;  // the reader holds its lists in memory while a book is open
 
 enum class Kind : uint8_t { Word, Kanji, Colloc, Contrast, Listen, Unknown };
 

@@ -7,10 +7,33 @@
 #include <fstream>
 #include <sstream>
 
+#include <cstdlib>
+#include <new>
+#include <unordered_map>
+
 #include "Study.h"
 #include "ReaderLink.h"
 using namespace sumitsubo;
 namespace fs = std::filesystem;
+
+// Every allocation is counted, so a test can say how much memory the core held at its worst.
+// The device has about 100 KB free in all: see the note at the top of Study.h.
+static size_t heapNow = 0, heapPeak = 0;
+void* operator new(const size_t n) {
+  auto* p = static_cast<size_t*>(std::malloc(n + 16));
+  if (!p) throw std::bad_alloc();
+  *p = n;
+  heapNow += n;
+  if (heapNow > heapPeak) heapPeak = heapNow;
+  return reinterpret_cast<char*>(p) + 16;
+}
+void operator delete(void* v) noexcept {
+  if (!v) return;
+  auto* p = reinterpret_cast<size_t*>(static_cast<char*>(v) - 16);
+  heapNow -= *p;
+  std::free(p);
+}
+void operator delete(void* v, size_t) noexcept { operator delete(v); }
 
 struct DirStore : Store {
   std::string root;
@@ -66,6 +89,38 @@ struct DirStore : Store {
     f.read(&out[0], static_cast<std::streamsize>(n));
     return static_cast<size_t>(f.gcount()) == n;
   }
+  // Open files are C streams here, so that nothing is allocated per block read.
+  FILE* open_[4] = {nullptr, nullptr, nullptr, nullptr};
+  int openFile(const std::string& path, bool forWriting) override {
+    for (int h = 0; h < 4; ++h) {
+      if (open_[h]) continue;
+      const std::string full = root + path;
+      if (forWriting) {
+        fs::create_directories(fs::path(full).parent_path());
+        open_[h] = std::fopen(full.c_str(), "r+b");
+        if (!open_[h]) open_[h] = std::fopen(full.c_str(), "w+b");
+      } else {
+        open_[h] = std::fopen(full.c_str(), "rb");
+      }
+      if (open_[h]) std::setvbuf(open_[h], nullptr, _IONBF, 0);
+      return open_[h] ? h : -1;
+    }
+    return -1;
+  }
+  size_t readFile(int h, uint32_t offset, void* into, size_t n) override {
+    if (h < 0 || h >= 4 || !open_[h] || std::fseek(open_[h], offset, SEEK_SET)) return 0;
+    return std::fread(into, 1, n, open_[h]);
+  }
+  bool writeFile(int h, uint32_t offset, const void* from, size_t n) override {
+    if (h < 0 || h >= 4 || !open_[h] || std::fseek(open_[h], offset, SEEK_SET)) return false;
+    return std::fwrite(from, 1, n, open_[h]) == n;
+  }
+  void closeFile(int h) override {
+    if (h < 0 || h >= 4 || !open_[h]) return;
+    std::fclose(open_[h]);
+    open_[h] = nullptr;
+  }
+  void remove(const std::string& path) override { fs::remove(root + path); }
 };
 
 #define CHECK(x) do { if (!(x)) { std::printf("FAILED line %d: %s\n", __LINE__, #x); ++failures; } } while (0)
@@ -104,6 +159,33 @@ int main(int argc, char** argv) {
     std::string deck;
     store.read("/sumitsubo/deck/deck.ini", deck);
     day = std::atoi(deck.substr(deck.find("written_day=") + 12).c_str());
+  }
+  // Memory: loading, the figures, a session and its end, within what a reader can spare. The deck
+  // may be of any size; run this with one of 10,000 cards or more for it to mean something.
+  {
+    const size_t before = heapNow;
+    heapPeak = heapNow;
+    size_t cards = 0;
+    {
+      Study m(store);
+      CHECK(m.load(day));
+      cards = m.size();
+      m.counts();
+      m.sources();
+      m.start();
+      Card k;
+      for (int n = 0; n < 8 && m.current(k); ++n) m.answer(n % 3 ? Rating::Good : Rating::Again);
+      m.undo();
+      m.summary();
+      m.checkpoint();
+      Study again(store);
+      CHECK(again.load(day));
+    }
+    const size_t peak = heapPeak - before;
+    std::printf("memory: %zu cards, at most %zu bytes held at once\n", cards, peak);
+    CHECK(peak < 40 * 1024);
+    CHECK(heapNow == before);
+    fs::remove_all(card + "/sumitsubo/log");
   }
   Study st(store);
   CHECK(st.load(day));
@@ -198,11 +280,11 @@ int main(int argc, char** argv) {
   }
   // the saved state is a shortcut and nothing more: the same cards as replaying the whole log
   {
-    fs::remove(card + "/sumitsubo/log/state.tsv");
+    fs::remove(card + "/sumitsubo/log/state.bin");
     Study full(store);
     CHECK(full.load(day + 1) && !full.resumed());
     full.checkpoint();
-    CHECK(fs::exists(card + "/sumitsubo/log/state.tsv"));
+    CHECK(fs::exists(card + "/sumitsubo/log/state.bin"));
     Study quick(store);
     CHECK(quick.load(day + 1) && quick.resumed() && quick.digest() == full.digest());
     CHECK(quick.counts().reviews == full.counts().reviews && quick.counts().fresh == full.counts().fresh);
@@ -216,7 +298,7 @@ int main(int argc, char** argv) {
     if (quick.current(k)) quick.mark(Study::Mark::Known);
     Study tail(store);                     // state file plus what the log gained since
     CHECK(tail.load(day + 1) && tail.resumed());
-    fs::remove(card + "/sumitsubo/log/state.tsv");
+    fs::remove(card + "/sumitsubo/log/state.bin");
     Study whole(store);                    // the log alone
     CHECK(whole.load(day + 1) && !whole.resumed());
     CHECK(tail.digest() == whole.digest() && tail.digest() == quick.digest());
@@ -224,9 +306,9 @@ int main(int argc, char** argv) {
     tail.checkpoint();
     CHECK(other.load(day + 3) && other.resumed());
     Study plain(store);
-    fs::remove(card + "/sumitsubo/log/state.tsv");
+    fs::remove(card + "/sumitsubo/log/state.bin");
     CHECK(plain.load(day + 3) && plain.digest() == other.digest());
-    store.write("/sumitsubo/log/state.tsv", "1\tnot-this-deck\t0\t0\t0\n");   // a state for another deck is ignored
+    store.write("/sumitsubo/log/state.bin", "SST1 this is not the state of this deck");   // a state for another deck is ignored
     Study strict(store);
     CHECK(strict.load(day + 3) && !strict.resumed() && strict.digest() == plain.digest());
   }
@@ -234,6 +316,9 @@ int main(int argc, char** argv) {
   // what the reader is told: the filters the desktop wrote, read with the same hash
   {
     CHECK(WordFilter::hash("sumitsubo") == 0x772513cfea6e9aeeULL && WordFilter::hash("私\tわたくし") == 0xb2433f15a26ff9c4ULL);
+    CHECK(readerNameFor("") == "sumitsubo" && readerNameFor("guest") == "sumitsubo-guest" && readerNameFor(" Bob_2-\r") == "sumitsubo-bob2");
+    CHECK(readerNameFor("-x") == "sumitsubo-x" && readerNameFor("abcdefghijklmnopqrstuvwxyz").size() == 9 + 1 + 20);
+    CHECK(readerName(store).compare(0, 9, "sumitsubo") == 0);
     CHECK(hiragana("カンガ") == "かんが" && hiragana("わたくし") == "わたくし" && hiragana("ヴァー") == "ゔぁー");
     std::string wordsFile, aWord;
     CHECK(store.read("/sumitsubo/deck/words.bloom", wordsFile));
@@ -288,11 +373,10 @@ int main(int argc, char** argv) {
         store.write("/sumitsubo/prefs.ini", "mark_new=1\nfurigana_needed=1\n");
         Study live(store);
         CHECK(live.load(day + 4));
-        live.addNew(400);
         std::string learned, known, untouched;
         int n = 0;
         Card c;
-        while (live.current(c) && n < 600) {
+        while (n < 600 && (live.current(c) || (live.addNew(40) && live.current(c)))) {
           const uint64_t id = parseId(c.id);
           if (known.empty() && keys.count(id)) {
             known = keys[id][0];

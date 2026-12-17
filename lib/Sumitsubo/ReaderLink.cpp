@@ -11,6 +11,26 @@ namespace sumitsubo {
 
 bool studyWantsTilt = false;
 
+std::string readerNameFor(const std::string_view profile) {
+  std::string name = "sumitsubo";
+  std::string tail;
+  for (const char c : profile) {  // what a host name may hold, as the desktop allows in a profile's name
+    if (tail.size() >= 20) break;
+    if (c >= 'A' && c <= 'Z') tail += static_cast<char>(c - 'A' + 'a');
+    else if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || (c == '-' && !tail.empty())) tail += c;
+  }
+  while (!tail.empty() && tail.back() == '-') tail.pop_back();
+  return tail.empty() ? name : name + "-" + tail;
+}
+
+std::string readerName(Store& store) {
+  std::string ini, profile;
+  if (store.read(std::string(DECK_DIR) + "/deck.ini", ini))
+    for (const auto& line : split(ini, '\n'))
+      if (line.compare(0, 8, "profile=") == 0) profile = line.substr(8);
+  return readerNameFor(profile);
+}
+
 uint64_t WordFilter::hash(const std::string_view key) {  // FNV-1a, 64 bits
   uint64_t h = 0xcbf29ce484222325ULL;
   for (const unsigned char c : key) {
@@ -35,20 +55,84 @@ bool WordFilter::parse(const std::string& file) {
   return true;
 }
 
-bool WordFilter::has(const std::string_view key) const {
-  if (bits.empty()) return false;
-  uint64_t h = hash(key);  // then mixed, as in device.py: FNV alone leaves like words too alike
+namespace {
+// The two numbers a key's bits are placed by: FNV, then mixed as in device.py, because FNV alone
+// leaves like words too alike.
+void places(const std::string_view key, uint64_t& a, uint64_t& b) {
+  uint64_t h = WordFilter::hash(key);
   h ^= h >> 33;
   h *= 0xff51afd7ed558ccdULL;
   h ^= h >> 33;
   h *= 0xc4ceb9fe1a85ec53ULL;
   h ^= h >> 33;
-  const uint64_t a = h & 0xffffffffULL, b = (h >> 32) | 1ULL;
+  a = h & 0xffffffffULL;
+  b = (h >> 32) | 1ULL;
+}
+bool head(const unsigned char* p, uint32_t& bitsN, uint8_t& hashes) {
+  if (std::memcmp(p, "SBL1", 4) != 0) return false;
+  bitsN = p[4] | (p[5] << 8) | (p[6] << 16) | (static_cast<uint32_t>(p[7]) << 24);
+  hashes = p[8];
+  return bitsN != 0 && hashes != 0;
+}
+}  // namespace
+
+// Straight from the file into the filter, so the file is never held a second time.
+bool WordFilter::load(Store& store, const std::string& path) {
+  clear();
+  m = 0;
+  k = 0;
+  const int f = store.openFile(path, false);
+  if (f < 0) return false;
+  unsigned char h[9];
+  uint32_t bitsN = 0;
+  uint8_t hashes = 0;
+  bool ok = store.readFile(f, 0, h, sizeof h) == sizeof h && head(h, bitsN, hashes);
+  const size_t bytes = (static_cast<size_t>(bitsN) + 7) / 8;
+  if (ok && bytes <= MAX_FILTER_BYTES) {
+    bits.resize(bytes);
+    ok = store.readFile(f, 9, bits.data(), bytes) == bytes;
+  } else {
+    ok = false;
+  }
+  store.closeFile(f);
+  if (!ok) {
+    clear();
+    return false;
+  }
+  m = bitsN;
+  k = hashes;
+  return true;
+}
+
+bool WordFilter::has(const std::string_view key) const {
+  if (bits.empty()) return false;
+  uint64_t a, b;
+  places(key, a, b);
   for (uint8_t i = 0; i < k; ++i) {
     const uint64_t bit = (a + i * b) % m;
     if (!(bits[bit >> 3] & (1u << (bit & 7)))) return false;
   }
   return true;
+}
+
+// The same question asked of the file itself, a byte at a time: for a single word, when there is
+// no memory to spare for the filter (a dictionary entry is on screen).
+bool WordFilter::inFile(Store& store, const std::string& path, const std::string_view key) {
+  const int f = store.openFile(path, false);
+  if (f < 0) return false;
+  unsigned char h[9];
+  uint32_t bitsN = 0;
+  uint8_t hashes = 0;
+  bool yes = store.readFile(f, 0, h, sizeof h) == sizeof h && head(h, bitsN, hashes);
+  uint64_t a, b;
+  places(key, a, b);
+  for (uint8_t i = 0; yes && i < hashes; ++i) {
+    const uint64_t bit = (a + i * b) % bitsN;
+    unsigned char byte = 0;
+    yes = store.readFile(f, 9 + static_cast<uint32_t>(bit >> 3), &byte, 1) == 1 && (byte & (1u << (bit & 7)));
+  }
+  store.closeFile(f);
+  return yes;
 }
 
 Prefs Prefs::load(Store& store) {
@@ -127,12 +211,14 @@ void loadLive(Store& store, const std::string& source) {
   }
   if (sig[2].empty()) sig[2] = "0";
   bool head = true;
+  size_t taken = 0;
   store.lines(LIVE_FILE, [&](uint32_t, const std::string& line) {
     if (head) {
       head = false;
       return line == "1\t" + sig[0] + ":" + sig[1] + ":" + sig[2];
     }
     if (line.size() < 3 || line[1] != '\t') return true;
+    if (++taken > MAX_LIVE_BYTES / 8) return false;  // a file larger than Study writes: not ours to hold
     if (line[0] == 'B') {
       const size_t tab = line.find('\t', 2);
       if (tab != std::string::npos && book.known && line.compare(2, tab - 2, source) == 0) book.readable = std::atoi(line.c_str() + tab + 1);
@@ -173,12 +259,8 @@ void open(Store& store, const std::string& bookPath) {
     book.longest = static_cast<size_t>(std::atoi(c[4].c_str()));
     return false;
   });
-  std::string file;
-  if (prefs.markNew && book.known && store.read(std::string(DECK_DIR) + "/new-" + source + ".bloom", file))
-    book.mark = book.newWords.parse(file);
-  file.clear();
-  if (prefs.furiganaNeeded && store.read(KNOWN_FILTER, file)) book.furigana = book.knownReadings.parse(file);
-  std::string().swap(file);
+  if (prefs.markNew && book.known) book.mark = book.newWords.load(store, std::string(DECK_DIR) + "/new-" + source + ".bloom");
+  if (prefs.furiganaNeeded) book.furigana = book.knownReadings.load(store, KNOWN_FILTER);
   loadLive(store, source);
 }
 
@@ -197,10 +279,6 @@ bool hideFurigana(const std::string_view base, const std::string_view reading) {
   return book.knownReadings.has(key) || in(book.alsoKnown, key);
 }
 
-bool inStudy(Store& store, const std::string_view word) {
-  std::string file;
-  WordFilter words;
-  return !word.empty() && store.read(WORDS_FILTER, file) && words.parse(file) && words.has(word);
-}
+bool inStudy(Store& store, const std::string_view word) { return !word.empty() && WordFilter::inFile(store, WORDS_FILTER, word); }
 }  // namespace link
 }  // namespace sumitsubo

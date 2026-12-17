@@ -43,6 +43,12 @@ class StudyActivity final : public Activity {
   unsigned long pressedAt[6] = {0, 0, 0, 0, 0, 0};
   bool longFired[6] = {false, false, false, false, false, false};
   std::vector<sumitsubo::SourceStats> sourceRows;
+  // The figures the screens show. Working them out reads through the deck on the card, so it is
+  // done when a screen is entered (figures()), never while drawing.
+  sumitsubo::Counts todayCounts;
+  sumitsubo::Summary doneSummary;
+  sumitsubo::Totals wordTotals;
+  void figures();
 
   void open(int32_t day);
   void nextCard();

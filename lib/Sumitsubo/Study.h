@@ -2,9 +2,15 @@
 // A study session: what is due, in what order, what a verdict does, and the log it leaves.
 // Nothing here knows about the screen or the hardware; see Store.h for the one thing it needs.
 //
-// State is not stored. It is rebuilt at load from the deck's starting states and the review log,
-// which is appended to after every verdict: the log is the truth, and a power cut loses at most
-// the card on screen. (A checkpoint to shorten the replay is future work; see docs.)
+// Memory does not grow with the deck. A reader has about 100 KB free, and a deck of 12,000 cards
+// would need several times that for even a small record per card. So:
+//   - what the desktop knows of each card is index.bin and occ.bin, read a block at a time;
+//   - where each card stands is state.bin on the card, one fixed record per card, changed in
+//     place after every verdict;
+//   - memory holds the cards of the session in hand (at most SESSION_DUE + SESSION_NEW) and a few
+//     totals. A day with more reviews than that is studied in several batches, one after another.
+// The log stays the truth: state.bin is rebuilt from the deck's starting states and the log
+// whenever it does not fit the deck, and a power cut loses at most the card on screen.
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -39,27 +45,32 @@ struct Totals {
   int mature = 0, young = 0, fresh = 0;  // word cards
 };
 
+constexpr size_t SESSION_DUE = 64;  // reviews held at once; more are fetched when these are done
+constexpr size_t SESSION_NEW = 32;  // new cards held at once, and so the most new cards in one batch
+
 class Study {
  public:
   explicit Study(Store& store) : store(store) {}
 
-  // Reads the deck and replays the log. False with `error` set when there is no usable deck.
+  // Reads the deck and brings state.bin up to the log. False with `error` set when there is no usable deck.
   bool load(int32_t today);
   const std::string& error() const { return err; }
   const Settings& settings() const { return cfg; }
   int32_t day() const { return today; }
   int32_t lastReviewDay() const { return lastLogDay; }
-  size_t size() const { return recs.size(); }
+  size_t size() const { return count; }
+  std::string sourceTitle(int source) const;  // from memory: safe to ask while drawing
 
-  Counts counts(int source = ALL_SOURCES) const;
-  std::vector<SourceStats> sources() const;
-  Totals totals() const;
+  // These go through the deck once when something has changed since they were last asked.
+  Counts counts(int source = ALL_SOURCES);
+  std::vector<SourceStats> sources();
+  Totals totals();
 
   // A session over everything, or over the cards whose word occurs in one source.
   void start(int source = ALL_SOURCES);
-  bool finished() const { return pos >= queue.size(); }
-  int position() const { return static_cast<int>(pos) + 1; }
-  int length() const { return static_cast<int>(queue.size()); }
+  bool finished() const { return pos >= queue.size() && moreDue == 0; }
+  int position() const { return static_cast<int>(doneBefore + pos) + 1; }
+  int length() const { return static_cast<int>(doneBefore + queue.size()) + moreDue; }
   int sessionSource() const { return filter; }
   // The card to show now; its text is read from the deck. sentenceStep moves through its sentences.
   bool current(Card& card);
@@ -74,67 +85,100 @@ class Study {
   enum class Mark { Suspend, Known, BadSentence };
   void mark(Mark m);
   bool addNew(int n);  // "more new cards" after the session; false when there are none
-  // Writes where every card stands, so the next start reads only what the log gained since.
+  // Notes how far into the log state.bin is, and tells the reader what the reviews changed.
   // Called when a session ends and when Study is left.
   void checkpoint();
-  bool resumed() const { return fromState; }  // the last load() started from such a file
-  uint64_t digest() const;  // one number for the state of every card: equal after any two routes to the same state
+  bool resumed() const { return fromState; }  // the last load() found a state.bin that fitted the deck
+  uint64_t digest();  // one number for the state of every card: equal after any two routes to the same state
 
-  Summary summary() const;
+  Summary summary();
 
  private:
-  struct Rec {
+  // One card in index.bin, as the desktop wrote it (sumitsubo/device.py, write_index). Little-endian.
+  struct Fixed {
     uint64_t id = 0;
-    uint32_t offset = 0;
+    uint32_t offset = 0;  // of its line in cards.tsv
     int32_t item = 0;
+    Memory seed;
+    uint16_t rank = 0, firstSource = 0;
+    uint8_t kind = 0, flags = 0, occCount = 0, memberCount = 0;
+  };
+  // One card in state.bin.
+  struct State {
     Memory mem;
     int32_t lastAgainDay = 0;
     int32_t startedDay = 0;  // first review on this device; 0 = not started here
-    uint16_t rank = 0, firstSource = 0, occStart = 0;
-    uint8_t occCount = 0, againRecent = 0, bad = 0;  // bad: bit per unusable sentence
-    Kind kind = Kind::Unknown;
-    bool seeded = false, suspended = false;
-    bool first = false;    // saved in the reader: introduced before all other new cards
-    bool touched = false;  // the log changed it
+    uint32_t applied = 0;    // one more than the last line of the log this record includes
+    uint8_t againRecent = 0, bad = 0, flags = 0, pad = 0;  // bad: bit per unusable sentence
   };
-  struct Occ {
-    uint16_t source, n;
+  // A card of the session in hand.
+  struct Entry {
+    uint64_t id = 0;
+    uint32_t index = 0, offset = 0;
+    int32_t item = 0;
+    uint32_t sources = 0;  // bit per source it occurs in, in the order of sources.tsv (the first 32)
+    uint16_t rank = 0, firstSource = 0;
+    Kind kind = Kind::Unknown;
+    bool seeded = false, first = false;
+    State st;
   };
   struct Step {  // what answer() changed, for undo
-    size_t index = 0, queueSize = 0;
-    Rec before;
+    size_t slot = 0, queueSize = 0;
+    State before;
     Summary sum;
   };
+  struct PerSource {
+    int started = 0, remaining = 0, reviewsToday = 0, newToday = 0;
+    double expected = 0;
+  };
+  struct Scan;
+  struct Header;
 
   Store& store;
   Settings cfg;
   std::vector<Source> srcs;
-  std::vector<Rec> recs;
-  std::vector<Occ> occs;
-  std::vector<uint64_t> contrastMembers;  // per contrast rec: packed in memberStart order (see .cpp)
-  std::vector<uint32_t> queue;
-  std::vector<uint8_t> repeats;  // per queue slot: times this card was re-queued
-  size_t pos = 0;
+  uint32_t count = 0, maxItem = 0, stateLines = 0;
+  int32_t seenLines = 0;  // lines of this log the deck already answers for (see load)
+
+  std::vector<Entry> entries;   // the cards of the session in hand
+  std::vector<uint16_t> queue;  // places in `entries`, in the order they are shown; a missed card appears again
+  std::vector<uint8_t> repeats; // per queue slot: times this card was re-queued
+  size_t pos = 0, doneBefore = 0;
+  int moreDue = 0;  // reviews due beyond the ones held
   int32_t today = 0, lastLogDay = 0;
-  int filter = ALL_SOURCES, sentence = 0, startedToday = 0, extraNew = 0;
+  int filter = ALL_SOURCES, sentence = 0, startedToday = 0;
   Summary sum;
   Step last;
   bool hasUndo = false, fromState = false, dirty = false;
-  uint32_t logBytes = 0, logLine = 0;  // how far into the log the cards are brought
+  uint32_t logLine = 0;  // lines in the log
   std::string err;
-  std::string signature() const;
-  bool restore();
-  void writeLive();
 
-  int find(uint64_t id) const;
-  bool inSource(const Rec& r, int source) const;
+  // What the last pass over the whole deck found; `upToDate` says it still holds.
+  bool upToDate = false;
+  Counts all;
+  Totals tot;
+  int dueTomorrow = 0;
+  std::vector<PerSource> per;
+  std::vector<Entry> ready;  // today's cards over all sources, kept for start()
+  int readyMore = 0;
+
+  bool readHeader(Header& h);
+  bool writeHeader(const Header& h);
+  bool rebuild();
+  bool replayTail();
+  bool scan(Scan& s);
+  void choose(Scan& s, int newLimit, std::vector<Entry>& out, Counts& c, int& more);
+  void refresh();
+  bool refill();
+  void take(std::vector<Entry>& chosen, int more);
+  bool save(const Entry& e);
+  int slotOf(int source) const;
   int priorityOf(int source) const;
-  bool supported(const Rec& r) const { return r.kind != Kind::Listen && r.kind != Kind::Unknown; }
-  bool contrastReady(const Rec& r) const;
-  void apply(Rec& r, Rating rating, int32_t day);
-  void replay();
-  std::vector<uint32_t> build(int source, int newLimit) const;
-  void log(const std::string& file, const std::string& line);
+  void apply(State& st, bool seeded, Rating rating, int32_t day, uint32_t line);
+  void event(State& st, const Fixed& fx, const std::vector<std::string>& c, uint32_t line);
+  void touch(State& st, uint32_t line);
+  void writeLive();
+  void log(const std::string& line);
 };
 
 }  // namespace sumitsubo

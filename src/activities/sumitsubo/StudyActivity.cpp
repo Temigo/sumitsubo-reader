@@ -96,6 +96,11 @@ void StudyActivity::onEnter() {
   localtime_r(&now, &tm);
   clockTrusted = halClock.hasTime() && tm.tm_year + 1900 >= 2026;
   today = localDay(now);
+  // Reading the deck takes a moment (longer the first time after a sync): say so first.
+  message = "Reading your deck...";
+  screen = Screen::Message;
+  requestUpdateAndWait();
+  RenderLock lock;
   if (!study.load(today)) {
     message = study.error();
     screen = Screen::Message;
@@ -105,8 +110,16 @@ void StudyActivity::onEnter() {
     screen = Screen::DateCheck;
   } else {
     screen = Screen::Today;
+    figures();
   }
   requestUpdate();
+}
+
+void StudyActivity::figures() {
+  todayCounts = study.counts();
+  doneSummary = study.summary();
+  wordTotals = study.totals();
+  sourceRows = study.sources();
 }
 
 void StudyActivity::onExit() {
@@ -124,6 +137,7 @@ void StudyActivity::open(const int32_t day) {
     screen = Screen::Message;
   } else {
     screen = Screen::Today;
+    figures();
   }
 }
 
@@ -170,6 +184,10 @@ void StudyActivity::loop() {
     prefs.hints = !hidden;
     prefs.save(store);
   };
+  bool any = false;
+  for (int i = 0; i < 6; ++i) any |= shortPress[i] || longPress[i];
+  if (!any) return;
+  RenderLock lock;  // the render task draws from what the buttons change
   const Screen before = screen;
   bool redraw = false;
   auto leave = [&] {
@@ -180,6 +198,7 @@ void StudyActivity::loop() {
   switch (screen) {
     case Screen::Message:
       if (shortPress[B_BACK] || shortPress[B_CONFIRM]) {
+        lock.unlock();
         onGoHome(HomeMenuItem::STUDY);
         return;
       }
@@ -189,12 +208,14 @@ void StudyActivity::loop() {
       if (shortPress[B_DOWN]) --today, redraw = true;
       if (shortPress[B_CONFIRM] || shortPress[B_RIGHT]) open(today), redraw = true;
       if (shortPress[B_BACK]) {
+        lock.unlock();
         onGoHome(HomeMenuItem::STUDY);
         return;
       }
       break;
     case Screen::Today:
       if (shortPress[B_BACK]) {
+        lock.unlock();
         onGoHome(HomeMenuItem::STUDY);
         return;
       }
@@ -206,7 +227,6 @@ void StudyActivity::loop() {
         offeredMore = false;
         nextCard();
       } else if (shortPress[B_LEFT]) {
-        sourceRows = study.sources();
         sourceCursor = 0;
         screen = Screen::Sources;
       }
@@ -320,15 +340,15 @@ void StudyActivity::loop() {
       break;
     case Screen::Done: {
       if (shortPress[B_BACK] || shortPress[B_CONFIRM]) {
+        lock.unlock();
         onGoHome(HomeMenuItem::STUDY);
         return;
       }
       if (shortPress[B_LEFT]) {
-        sourceRows = study.sources();
         sourceCursor = 0;
         screen = Screen::Sources;
       } else if (shortPress[B_RIGHT]) {
-        const auto s = study.summary();
+        const auto s = doneSummary;
         if (study.sessionSource() != sumitsubo::ALL_SOURCES && s.leftElsewhere + s.newElsewhere > 0) {
           study.start();  // go on into the other sources
           nextCard();
@@ -341,6 +361,7 @@ void StudyActivity::loop() {
       break;
     }
   }
+  if ((redraw || screen != before) && (screen == Screen::Today || screen == Screen::Done || screen == Screen::Sources)) figures();
   if (redraw || screen != before) requestUpdate();
 }
 
@@ -356,11 +377,7 @@ std::string StudyActivity::clock(const bool withTime) const {
   return buf;
 }
 
-std::string StudyActivity::sourceTitle(const int id) const {
-  for (const auto& s : study.sources())
-    if (s.source.id == id) return s.source.title;
-  return "";
-}
+std::string StudyActivity::sourceTitle(const int id) const { return study.sourceTitle(id); }
 
 void StudyActivity::drawHeader(const char* left, const std::string& middle) const {
   const auto& metrics = UITheme::getInstance().getMetrics();
@@ -601,7 +618,7 @@ void StudyActivity::drawDateCheck() const {
 void StudyActivity::drawToday() const {
   const int sw = renderer.getScreenWidth(), w = sw - 2 * SIDE;
   drawHeader("STUDY", clock(true));
-  const auto c = study.counts();
+  const auto c = todayCounts;
   int y = HEADER_H + 34;
   const int boxW = (w - 14) / 2, boxH = 118;
   const std::string nums[2] = {std::to_string(c.reviews), std::to_string(c.fresh)};
@@ -944,7 +961,7 @@ void StudyActivity::drawContrast(const bool back, const int top, const int botto
 void StudyActivity::drawDone() const {
   const int w = renderer.getScreenWidth() - 2 * SIDE;
   drawHeader("STUDY", clock(true));
-  const auto s = study.summary();
+  const auto s = doneSummary;
   const bool one = study.sessionSource() != sumitsubo::ALL_SOURCES;
   int y = HEADER_H + 36;
   y = drawWrapped(WORD_FONT, one ? "Done with " + sourceTitle(study.sessionSource()) + "." : "Done for today.", SIDE, y, w, 3, true);
@@ -981,7 +998,7 @@ void StudyActivity::drawSources() const {
   const int page = sourceCursor / SOURCES_PER_PAGE, first = page * SOURCES_PER_PAGE;
   const int lastShown = std::min(n, first + SOURCES_PER_PAGE);
   drawHeader("SOURCES", n ? std::to_string(first + 1) + " - " + std::to_string(lastShown) + " of " + std::to_string(n) : "");
-  const auto t = study.totals();
+  const auto t = wordTotals;
   int y = HEADER_H + 10;
   renderer.drawText(RUBY_FONT, SIDE, y,
                     ("Your words: " + std::to_string(t.mature) + " mature  -  " + std::to_string(t.young) + " young  -  " + std::to_string(t.fresh) + " new").c_str());

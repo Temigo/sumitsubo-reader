@@ -94,4 +94,37 @@ class SdStore final : public sumitsubo::Store {
     f.close();
     return got == static_cast<int>(n);
   }
+
+  int openFile(const std::string& path, const bool forWriting) override {
+    for (int h = 0; h < SLOTS; ++h) {
+      if (files[h]) continue;
+      if (forWriting) {
+        const size_t slash = path.rfind('/');
+        if (slash != std::string::npos && slash > 0) Storage.ensureDirectoryExists(path.substr(0, slash).c_str());
+      }
+      files[h] = Storage.open(path.c_str(), forWriting ? (O_RDWR | O_CREAT) : O_RDONLY);
+      return files[h] ? h : -1;
+    }
+    return -1;
+  }
+  size_t readFile(const int h, const uint32_t offset, void* into, const size_t n) override {
+    if (h < 0 || h >= SLOTS || !files[h] || !files[h].seekSet(offset)) return 0;
+    const int got = files[h].read(into, n);
+    return got > 0 ? static_cast<size_t>(got) : 0;
+  }
+  bool writeFile(const int h, const uint32_t offset, const void* from, const size_t n) override {
+    if (h < 0 || h >= SLOTS || !files[h] || !files[h].seekSet(offset)) return false;
+    return files[h].write(from, n) == n;
+  }
+  void closeFile(const int h) override {
+    if (h < 0 || h >= SLOTS || !files[h]) return;
+    files[h].flush();
+    files[h].close();
+    files[h] = HalFile();
+  }
+  void remove(const std::string& path) override { Storage.remove(path.c_str()); }
+
+ private:
+  static constexpr int SLOTS = 4;
+  HalFile files[SLOTS];
 };

@@ -137,6 +137,12 @@ sumitsubo sync                          # looks for http://sumitsubo.local
 sumitsubo sync http://192.168.1.23      # or the address the device shows
 ```
 
+**Two readers on one network.** A deck written from a named profile of the desktop program
+(`sumitsubo --profile anna sync ...`) gives the reader that name: it answers at
+`http://sumitsubo-anna.local`, and `sumitsubo --profile anna sync` looks for it there. The name
+takes effect the next time File Transfer is opened after a sync. A reader will not accept
+another profile's sync by accident: the desktop program refuses, and says whose reader it is.
+
 The desktop program's Reader page has a Sync button that does the same.
 
 A sync takes in your reviews, bad-sentence marks, suspensions and saved words, then sends the
@@ -165,6 +171,9 @@ Transfer, with `sumitsubo sync http://127.0.0.1:8080`.
 ## If something is wrong
 
 - **"No deck on the card."** Run `sumitsubo card-setup` or `sumitsubo sync` with the card in the computer.
+- **"This deck is from an older desktop program."** Update the desktop program (0.8.4 or later), then sync again.
+- **"Reading your deck..." stays for a while.** After a sync the device prepares its own record of
+  where each card stands; with a deck of ten thousand cards this takes some seconds, once.
 - **Kanji show as boxes.** The fonts are missing from the card: run `sumitsubo card-setup` again.
 - **Everything is due at once, or nothing is.** The device's date is wrong. Join Wi-Fi once from
   File Transfer so it can set its clock, then reopen Study.

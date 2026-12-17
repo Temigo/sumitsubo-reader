@@ -27,11 +27,23 @@
 #include "util/QrUtils.h"
 #include "util/TaskWatchdog.h"
 
+#include <ReaderLink.h>  // Sumitsubo
+#include <string>
+
+#include "activities/sumitsubo/SdStore.h"  // Sumitsubo
+
 namespace {
 // AP Mode configuration
 constexpr const char* AP_SSID = "Sumitsubo-Reader";  // Sumitsubo
 constexpr const char* AP_PASSWORD = nullptr;  // Open network for ease of use
-constexpr const char* AP_HOSTNAME = "sumitsubo";  // Sumitsubo: http://sumitsubo.local, where the desktop program looks
+// Sumitsubo: http://sumitsubo.local, where the desktop program looks. A deck written from a named
+// profile makes it http://sumitsubo-<profile>.local (see ReaderLink.h); read when the server starts.
+std::string apHostname = "sumitsubo";
+#define AP_HOSTNAME (apHostname.c_str())
+void readHostname() {
+  SdStore store;
+  apHostname = sumitsubo::readerName(store);
+}
 // Longest case is a translated "or http://" prefix (20 bytes) plus an IP or <hostname>.local/;
 // snprintf truncates rather than overruns.
 constexpr size_t URL_BUF_LEN = 48;
@@ -264,6 +276,7 @@ void CrossPointWebServerActivity::onWifiSelectionComplete(const bool connected) 
     isApMode = false;
 
     // Start mDNS for hostname resolution
+    readHostname();
     mdnsActive = restartMdns(AP_HOSTNAME, "WEBACT");
 
     // Start the web server
@@ -313,6 +326,7 @@ void CrossPointWebServerActivity::startAccessPoint() {
   LOG_DBG("WEBACT", "IP: %s", connectedIP.c_str());
 
   // Start mDNS for hostname resolution
+  readHostname();
   mdnsActive = restartMdns(AP_HOSTNAME, "WEBACT");
 
   // Start DNS server for captive portal behavior
