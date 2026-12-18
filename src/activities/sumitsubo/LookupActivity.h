@@ -39,6 +39,8 @@ class LookupActivity final : public Activity {
   size_t foundTotal = 0, foundPage = 0;
   int partCursor = 0, partTop = 0, kanjiCursor = 0;
   std::string picked;
+  sumitsubo::lookup::KanjiInfo info;  // of the kanji picked
+  bool haveInfo = false;
   unsigned long pressedAt[6] = {};
   bool longFired[6] = {};
 
@@ -48,6 +50,7 @@ class LookupActivity final : public Activity {
   void pickList(const std::string& name);
   void newList();
   void findKanji();
+  void saveKanji();
   void drawParts();
   void drawPickedWords();
   int wordRows() const;

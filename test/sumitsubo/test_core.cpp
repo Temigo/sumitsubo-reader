@@ -245,6 +245,16 @@ int main(int argc, char** argv) {
       }
       CHECK(compare && wordsWith(store, "〓", 0, 8, got, more) && got.empty());
       CHECK(utf8(0x8F03) == "較" && utf8(0x41) == "A" && utf8(0x201A2).size() == 4);
+      // the kanji itself
+      KanjiInfo info;
+      if (store.size(KANJI_INFO_FILE) == 0) {
+        std::printf("no kanji details on this card: those checks were skipped\n");
+      } else {
+        CHECK(kanjiInfo(store, "較", info) && info.ons == "カク コウ" && info.kuns == "くら.べる" && info.meaning.find("compare") != std::string::npos);
+        CHECK(info.level == 1 && info.grade == 8);
+        CHECK(kanjiInfo(store, "同", info) && info.level == 4 && info.grade == 2);
+        CHECK(!kanjiInfo(store, "〓", info) && info.ons.empty() && !kanjiInfo(store, "あ", info));
+      }
       // a kanji by its parts: 較 is 車 + 父 + 亠
       Parts parts;
       if (!parts.open(store)) {

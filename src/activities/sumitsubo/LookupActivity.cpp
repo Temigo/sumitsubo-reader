@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <DictIndex.h>
 #include <GfxRenderer.h>
+#include <ReaderLink.h>
 
 #include <algorithm>
 
@@ -49,6 +50,8 @@ const char* const KANA[5][COLS] = {
 enum { K_VOICED, K_SMALL, K_DELETE, K_CLEAR, K_PARTS, K_LIST, K_COUNT };
 const char* const ACTIONS[K_COUNT] = {"゛゜", "小", "Delete", "Clear", "Parts", "List"};
 // The page of parts: a grid of small pictures, and under it the kanji that have the chosen ones.
+// The kanji picked: itself, its two rows of readings, its meanings, its level.
+int infoHeight(const GfxRenderer& r) { return 10 + 2 * (r.getLineHeight(READ_FONT) + 2) + 30 + 26; }
 constexpr int PART_ROWS = 6, PART_CELL = 48, FOUND_COLS = 10, FOUND_ROWS = 2;
 }  // namespace
 
@@ -77,7 +80,7 @@ void LookupActivity::onExit() {
 }
 
 int LookupActivity::wordRows() const {
-  if (!picked.empty()) return std::max(1, (renderer.getScreenHeight() - FOOT_H - SIDE_LINE_H - 4 - (HEADER_H + 70)) / WORD_H);
+  if (!picked.empty()) return std::max(1, (renderer.getScreenHeight() - FOOT_H - SIDE_LINE_H - 4 - (HEADER_H + infoHeight(renderer) + 44)) / WORD_H);
   const int top = HEADER_H + 62 + ROWS * KEY_H + 12, bottom = renderer.getScreenHeight() - FOOT_H - SIDE_LINE_H - 4;
   return std::max(1, (bottom - top) / WORD_H);
 }
@@ -115,6 +118,34 @@ void LookupActivity::findKanji() {
   foundTotal = 0;
   if (!chosen.empty()) parts.kanjiWith(chosen, foundPage * FOUND_COLS * FOUND_ROWS, FOUND_COLS * FOUND_ROWS, found, foundTotal);
   kanjiCursor = std::min(kanjiCursor, std::max(0, static_cast<int>(found.size()) - 1));
+}
+
+// The kanji itself to the word list, with no word around it. The desktop makes its card.
+void LookupActivity::saveKanji() {
+  if (sumitsubo::link::inStudy(store, picked)) {
+    note = "Already in Study.";
+    return;
+  }
+  sentencemining::Card card;
+  card.word = picked;
+  const std::string& r = !info.kuns.empty() ? info.kuns : info.ons;
+  for (const char c : r.substr(0, r.find(' ')))
+    if (c != '.' && c != '-') card.reading += c;  // く.べる: the dot only marks where the kana after the kanji begin
+  card.sentence = "<b>" + picked + "</b>";
+  card.definition = haveInfo ? info.meaning : std::string();
+  card.book = list;
+  card.dictionary = "KANJIDIC2";
+  card.date = sentencemining::today();
+  switch (sentencemining::saveOnce(card, sentencemining::JAPANESE, true)) {
+    case sentencemining::SaveResult::Saved:
+      note = "Saved to " + list + ". In Study after the next sync.";
+      break;
+    case sentencemining::SaveResult::AlreadySaved:
+      note = "Already saved.";
+      break;
+    default:
+      note = "Could not save it.";
+  }
 }
 
 void LookupActivity::pickList(const std::string& name) {
@@ -323,6 +354,7 @@ void LookupActivity::loop() {
       }
       if (shortPress[B_CONFIRM] && kanjiCursor < shown) {  // its words
         picked = sumitsubo::lookup::utf8(found[static_cast<size_t>(kanjiCursor)]);
+        haveInfo = sumitsubo::lookup::kanjiInfo(store, picked, info);
         page = 0;
         wordCursor = 0;
         note.clear();
@@ -363,6 +395,7 @@ void LookupActivity::loop() {
           find();
         }
       }
+      if (shortPress[B_LEFT] && !picked.empty()) saveKanji();
       if ((shortPress[B_CONFIRM] || shortPress[B_RIGHT]) && wordCursor < n) {
         const Match chosen = words[static_cast<size_t>(wordCursor)];
         lock.unlock();
@@ -498,11 +531,30 @@ void LookupActivity::drawParts() {
 void LookupActivity::drawPickedWords() {
   const int W = renderer.getScreenWidth(), w = W - 2 * SIDE;
   int y = HEADER_H + 10;
-  renderer.drawText(KANA_FONT, SIDE, y + (46 - renderer.getLineHeight(KANA_FONT)) / 2, picked.c_str(), true, EpdFontFamily::BOLD);
-  renderer.drawText(TEXT_FONT, SIDE + renderer.getTextWidth(KANA_FONT, picked.c_str(), EpdFontFamily::BOLD) + 16, y + 12, "words written with it");
-  y = HEADER_H + 56;
+  renderer.drawText(KANA_FONT, SIDE, y + 6, picked.c_str(), true, EpdFontFamily::BOLD);
+  const int tx = SIDE + renderer.getTextWidth(KANA_FONT, picked.c_str(), EpdFontFamily::BOLD) + 20, tw = SIDE + w - tx;
+  if (haveInfo) {
+    const int label = renderer.getTextWidth(TINY_FONT, "kun ") + 6;
+    int ly = y;
+    for (const auto& row : {std::make_pair("on", &info.ons), std::make_pair("kun", &info.kuns)}) {
+      renderer.drawText(TINY_FONT, tx, ly + (renderer.getLineHeight(READ_FONT) - renderer.getLineHeight(TINY_FONT)) / 2, row.first);
+      renderer.drawText(READ_FONT, tx + label, ly, renderer.truncatedText(READ_FONT, row.second->empty() ? "-" : row.second->c_str(), tw - label).c_str());
+      ly += renderer.getLineHeight(READ_FONT) + 2;
+    }
+    renderer.drawText(TEXT_FONT, tx, ly + 2, renderer.truncatedText(TEXT_FONT, info.meaning.c_str(), tw).c_str());
+    ly += 30;
+    std::string about = info.level ? "JLPT N" + std::to_string(info.level) : std::string();
+    const std::string grade = info.grade >= 1 && info.grade <= 6 ? "school year " + std::to_string(info.grade)
+                              : info.grade == 8 ? "secondary school" : info.grade >= 9 ? "for names" : "";
+    if (!grade.empty()) about += (about.empty() ? "" : ", ") + grade;
+    renderer.drawText(TINY_FONT, tx, ly + 2, about.c_str());
+  } else {
+    renderer.drawText(NOTE_FONT, tx, y + 12, "No kanji details on the card yet: sync once more.");
+  }
+  y = HEADER_H + infoHeight(renderer);
   renderer.drawLine(SIDE, y, SIDE + w, y);
-  y += 8;
+  renderer.drawText(TINY_FONT, SIDE, y + 6, "Words written with it");
+  y += 26;
   if (!note.empty()) {
     renderer.drawText(NOTE_FONT, SIDE, y + 4, renderer.truncatedText(NOTE_FONT, note.c_str(), w).c_str());
     y += 26;
@@ -522,9 +574,9 @@ void LookupActivity::drawPickedWords() {
   }
   if (more || page > 0) {
     const std::string where = "page " + std::to_string(page + 1) + (more ? ", more below" : "");
-    renderer.drawText(TINY_FONT, SIDE + w - renderer.getTextWidth(TINY_FONT, where.c_str()), HEADER_H + 40, where.c_str());
+    renderer.drawText(TINY_FONT, SIDE + w - renderer.getTextWidth(TINY_FONT, where.c_str()), HEADER_H + infoHeight(renderer) + 6, where.c_str());
   }
-  drawFooter("Kanji", "Open", "", "Open", "move through the words");
+  drawFooter("Kanji", "Open", "Save kanji", "Open", "move through the words");
 }
 
 void LookupActivity::render(RenderLock&&) {

@@ -31,6 +31,15 @@ bool search(Store& store, const std::string& prefix, size_t skip, size_t max, st
 // The commonest words written with a kanji, from kanji.tsv, in the same way.
 bool wordsWith(Store& store, const std::string& kanji, size_t skip, size_t max, std::vector<Match>& out, bool& more);
 
+// What the dictionary says of a kanji itself (KANJIDIC2). level: JLPT, 5 = N5 .. 1 = N1, 0 = none;
+// grade: the school year it is taught in, 8 = secondary school, 9 and 10 = for names, 0 = none.
+struct KanjiInfo {
+  std::string ons, kuns, meaning;
+  int level = 0, grade = 0;
+};
+constexpr const char* KANJI_INFO_FILE = "/sumitsubo/lookup/kanjiinfo.tsv";  // "kanji<TAB>on<TAB>kun<TAB>meanings<TAB>level<TAB>grade"
+bool kanjiInfo(Store& store, const std::string& kanji, KanjiInfo& out);
+
 std::string utf8(uint32_t codepoint);
 
 // Finding a kanji by the parts one recognises in it. parts.bin is the desktop's (device.py,

@@ -1,5 +1,6 @@
 #include "Lookup.h"
 
+#include <cstdlib>
 #include <algorithm>
 #include <cstring>
 #include <iterator>
@@ -127,6 +128,28 @@ bool wordsWith(Store& store, const std::string& kanji, const size_t skip, const 
     m.reading = tab == std::string::npos ? std::string() : m.form.substr(tab + 1);
     if (tab != std::string::npos) m.form.resize(tab);
   }
+  return true;
+}
+
+bool kanjiInfo(Store& store, const std::string& kanji, KanjiInfo& out) {
+  out = KanjiInfo();
+  std::vector<Match> found;
+  bool more = false;
+  if (!searchIn(store, KANJI_INFO_FILE, kanji, 0, 1, found, more) || found.empty() || found[0].reading != kanji) return false;
+  std::string field[5];
+  size_t at = 0;
+  const std::string& rest = found[0].form;
+  for (auto& f : field) {
+    const size_t tab = rest.find('\t', at);
+    f = rest.substr(at, tab == std::string::npos ? std::string::npos : tab - at);
+    if (tab == std::string::npos) break;
+    at = tab + 1;
+  }
+  out.ons = field[0];
+  out.kuns = field[1];
+  out.meaning = field[2];
+  out.level = std::atoi(field[3].c_str());
+  out.grade = std::atoi(field[4].c_str());
   return true;
 }
 
