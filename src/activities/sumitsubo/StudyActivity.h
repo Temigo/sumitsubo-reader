@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "SdStore.h"
+#include "Touch.h"
 #include "activities/Activity.h"
 
 class StudyActivity final : public Activity {
@@ -41,6 +42,7 @@ class StudyActivity final : public Activity {
   bool clockTrusted = false, hintsHidden = false, offeredMore = false;
   int sourceCursor = 0, menuCursor = 0;
   unsigned long pressedAt[6] = {0, 0, 0, 0, 0, 0};
+  mutable sumitsubo::TapZones taps;  // where the screen can be tapped, on a reader with a touch screen
   bool longFired[6] = {false, false, false, false, false, false};
   std::vector<sumitsubo::SourceStats> sourceRows;
   // Beside the list of sources: the same figures by tag and by series. Left and Right move between the three.

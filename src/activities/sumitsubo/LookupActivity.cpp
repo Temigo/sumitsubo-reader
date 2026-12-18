@@ -37,6 +37,7 @@ constexpr int TINY_FONT = SMALL_FONT_ID;
 constexpr const char* LIST_FILE = "/sumitsubo/lookup/list.txt";  // the list last chosen
 const Button BUTTONS[6] = {Button::Back, Button::Confirm, Button::Left, Button::Right, Button::Up, Button::Down};
 enum { B_BACK, B_CONFIRM, B_LEFT, B_RIGHT, B_UP, B_DOWN };
+enum { T_KEY, T_WORD, T_LIST, T_PART, T_KANJI };  // what can be tapped besides the buttons' labels
 
 // The fifty sounds, a column per consonant as in a kana table; "" is a gap.
 const char* const KANA[5][COLS] = {
@@ -52,11 +53,12 @@ const char* const ACTIONS[K_COUNT] = {"゛゜", "小", "Delete", "Clear", "Parts
 // The page of parts: a grid of small pictures, and under it the kanji that have the chosen ones.
 // The kanji picked: itself, its two rows of readings, its meanings, its level.
 int infoHeight(const GfxRenderer& r) { return 10 + 2 * (r.getLineHeight(READ_FONT) + 2) + 30 + 26; }
-constexpr int PART_ROWS = 6, PART_CELL = 48, FOUND_COLS = 10, FOUND_ROWS = 2;
+constexpr int PART_ROWS = 6, FOUND_COLS = 10, FOUND_ROWS = 2;
 }  // namespace
 
 void LookupActivity::onEnter() {
   Activity::onEnter();
+  taps.enabled = mappedInput.hasTouch();
   sdFontSystem.setCjkFallbackNeeded(renderer, CjkScript::Japanese);
   sdFontSystem.ensureLoaded(renderer);
   sdFontSystem.ensureWordLookupFallback(renderer, READ_FONT, 16);
@@ -225,8 +227,46 @@ void LookupActivity::loop() {
     }
     any |= shortPress[i] || longPress[i];
   }
-  if (!any) return;
+  // A tap, where there is a touch screen: a label along the foot is that button; a key, a word, a
+  // part or a kanji is itself, as if moved to and pressed.
+  int tx = 0, ty = 0;
+  sumitsubo::TapZones::Zone z{};
+  bool tapped = false;
+  if (taps.enabled && mappedInput.wasScreenTapped(tx, ty)) {
+    RenderLock look;
+    tapped = taps.at(tx, ty, z);
+  }
+  if (tapped && z.kind == sumitsubo::TapZones::Press) shortPress[z.group] = true;
+  if (tapped && z.kind == sumitsubo::TapZones::Hold) longPress[z.group] = true;
+  if (!any && !tapped) return;
   RenderLock lock;
+  if (tapped && z.kind == sumitsubo::TapZones::Item) {
+    switch (z.group) {
+      case T_KEY:
+        focus = Focus::Keys;
+        keyRow = z.index / COLS;
+        keyCol = z.index % COLS;
+        break;
+      case T_WORD:
+        focus = Focus::Words;
+        wordCursor = z.index;
+        break;
+      case T_LIST:
+        listCursor = z.index;
+        break;
+      case T_PART:
+        focus = Focus::Parts;
+        partCursor = z.index;
+        break;
+      case T_KANJI:
+        focus = Focus::Kanji;
+        kanjiCursor = z.index;
+        break;
+      default:
+        break;
+    }
+    shortPress[B_CONFIRM] = true;
+  }
   if (longPress[B_BACK]) {
     lock.unlock();
     onGoHome(HomeMenuItem::DICTIONARY);
@@ -439,7 +479,8 @@ void LookupActivity::drawFooter(const char* back, const char* confirm, const cha
     const int y = top - SIDE_LINE_H;
     renderer.drawLine(0, y, w, y);
     renderer.drawText(TINY_FONT, SIDE, y + 6, "Side Up / Down");
-    renderer.drawText(NOTE_FONT, SIDE + renderer.getTextWidth(TINY_FONT, "Side Up / Down") + 8, y + 3, side, true, EpdFontFamily::BOLD);
+    const int sx = SIDE + renderer.getTextWidth(TINY_FONT, "Side Up / Down") + 8;
+    renderer.drawText(NOTE_FONT, sx, y + 3, renderer.truncatedText(NOTE_FONT, side, w - SIDE - sx, EpdFontFamily::BOLD).c_str(), true, EpdFontFamily::BOLD);
   }
   renderer.fillRect(0, top, w, 2);
   const char* const names[4] = {"Back", "Confirm", "Left", "Right"};
@@ -451,6 +492,7 @@ void LookupActivity::drawFooter(const char* back, const char* confirm, const cha
     const int nw = renderer.getTextWidth(TINY_FONT, names[i]);
     renderer.drawText(TINY_FONT, x + (cell - nw) / 2, top + 6, names[i]);
     if (!actions[i] || !*actions[i]) continue;
+    taps.add(x, top, cell, FOOT_H, sumitsubo::TapZones::Press, i);
     const int aw = renderer.getTextWidth(NOTE_FONT, actions[i], EpdFontFamily::BOLD);
     renderer.drawText(NOTE_FONT, x + (cell - aw) / 2, top + 22, actions[i], true, EpdFontFamily::BOLD);
   }
@@ -461,10 +503,11 @@ void LookupActivity::drawFooter(const char* back, const char* confirm, const cha
 void LookupActivity::drawParts() {
   const int W = renderer.getScreenWidth(), H = renderer.getScreenHeight(), w = W - 2 * SIDE;
   const int px = parts.pictureSize(), count = parts.count();
+  const int PART_CELL = std::min(48, w / COLS);  // ten across, on the narrower screens too
   int y = HEADER_H + 8;
   sumitsubo::lookup::Parts::Part at;
   parts.part(partCursor, at);
-  const std::string where = chosen.empty() ? "Choose the parts you recognise." : std::to_string(chosen.size()) + (chosen.size() == 1 ? " part" : " parts") + " chosen";
+  const std::string where = chosen.empty() ? "Pick the parts you see." : std::to_string(chosen.size()) + (chosen.size() == 1 ? " part" : " parts") + " chosen";
   renderer.drawText(TEXT_FONT, SIDE, y + 6, where.c_str());
   const std::string strokes = std::to_string(at.strokes) + (at.strokes == 1 ? " stroke" : " strokes");
   renderer.drawText(NOTE_FONT, SIDE + w - renderer.getTextWidth(NOTE_FONT, strokes.c_str()), y + 10, strokes.c_str());
@@ -479,6 +522,7 @@ void LookupActivity::drawParts() {
     const int index = first + i, cx = SIDE + (i % COLS) * PART_CELL, cy = y + (i / COLS) * PART_CELL;
     const bool on = focus == Focus::Parts && index == partCursor;
     const bool isChosen = std::find(chosen.begin(), chosen.end(), index) != chosen.end();
+    taps.add(cx, cy, PART_CELL, PART_CELL, sumitsubo::TapZones::Item, T_PART, index);
     if (on) renderer.fillRect(cx + 1, cy + 1, PART_CELL - 2, PART_CELL - 2);
     if (isChosen) renderer.drawRect(cx + (on ? 4 : 1), cy + (on ? 4 : 1), PART_CELL - (on ? 8 : 2), PART_CELL - (on ? 8 : 2), on ? 2 : 3, !on);
     if (static_cast<int>(pics.size()) < (i + 1) * each) continue;
@@ -513,6 +557,7 @@ void LookupActivity::drawParts() {
     for (int i = 0; i < static_cast<int>(found.size()); ++i) {
       const int kx = SIDE + (i % FOUND_COLS) * cell, ky = y + (i / FOUND_COLS) * KEY_H;
       const bool on = focus == Focus::Kanji && i == kanjiCursor;
+      taps.add(kx, ky, cell, KEY_H, sumitsubo::TapZones::Item, T_KANJI, i);
       if (on) renderer.fillRect(kx + 1, ky + 1, cell - 2, KEY_H - 2);
       const std::string k = sumitsubo::lookup::utf8(found[static_cast<size_t>(i)]);
       renderer.drawText(KANA_FONT, kx + (cell - renderer.getTextWidth(KANA_FONT, k.c_str())) / 2, ky + (KEY_H - renderer.getLineHeight(KANA_FONT)) / 2, k.c_str(), !on);
@@ -522,9 +567,9 @@ void LookupActivity::drawParts() {
     if (foundTotal > per) total += ", page " + std::to_string(foundPage + 1) + " of " + std::to_string((foundTotal + per - 1) / per);
     renderer.drawText(TINY_FONT, SIDE + w - renderer.getTextWidth(TINY_FONT, total.c_str()), y + FOUND_ROWS * KEY_H + 2, total.c_str());
   }
-  renderer.drawText(TINY_FONT, SIDE, H - FOOT_H - SIDE_LINE_H - 18, "Kanji parts: KRADFILE and RADKFILE, (c) EDRDG, CC BY-SA 4.0");
+  renderer.drawText(TINY_FONT, SIDE, H - FOOT_H - SIDE_LINE_H - 18, "Parts: KRADFILE/RADKFILE (c) EDRDG, CC BY-SA 4.0");
   if (focus == Focus::Kanji) drawFooter("Parts", "Its words", "Left", "Right", "rows, and further kanji");
-  else drawFooter(chosen.empty() ? "Kana" : "Undo", "Choose", "Left", "Right", "rows; hold Confirm: the kanji");
+  else drawFooter(chosen.empty() ? "Kana" : "Undo", "Choose", "Left", "Right", taps.enabled ? "rows; tap a kanji below" : "rows; hold Confirm: the kanji");
 }
 
 // The words written with the kanji picked from the parts.
@@ -565,6 +610,7 @@ void LookupActivity::drawPickedWords() {
     const auto& m = words[static_cast<size_t>(i)];
     const bool on = i == wordCursor;
     const int ry = y + i * WORD_H;
+    taps.add(0, ry, W, WORD_H, sumitsubo::TapZones::Item, T_WORD, i);
     if (on) renderer.fillRect(SIDE - 8, ry, w + 16, WORD_H - 2);
     const int fw = std::min(w * 3 / 5, renderer.getTextWidth(WORD_FONT, m.form.c_str(), EpdFontFamily::BOLD));
     renderer.drawText(WORD_FONT, SIDE, ry + (WORD_H - 2 - renderer.getLineHeight(WORD_FONT)) / 2,
@@ -581,10 +627,15 @@ void LookupActivity::drawPickedWords() {
 
 void LookupActivity::render(RenderLock&&) {
   renderer.clearScreen();
+  taps.clear();
   const int W = renderer.getScreenWidth(), H = renderer.getScreenHeight(), w = W - 2 * SIDE;
   drawHeader();
   const std::string to = "saves to: " + list;
-  renderer.drawText(NOTE_FONT, W / 2 - renderer.getTextWidth(NOTE_FONT, to.c_str()) / 2, 12, renderer.truncatedText(NOTE_FONT, to.c_str(), w / 2 + 40).c_str());
+  {  // between the title and the battery, whatever the width of the screen
+    const int from = SIDE + renderer.getTextWidth(NOTE_FONT, "DICTIONARY", EpdFontFamily::BOLD) + 16;
+    const int room = W - SIDE - renderer.getTextWidth(SMALL_FONT_ID, "100%") - UITheme::getInstance().getMetrics().batteryWidth - 30 - from;
+    renderer.drawText(NOTE_FONT, from, 12, renderer.truncatedText(NOTE_FONT, to.c_str(), room).c_str());
+  }
 
   if (focus == Focus::Lists) {  // where a saved word goes
     int y = HEADER_H + 24;
@@ -594,6 +645,7 @@ void LookupActivity::render(RenderLock&&) {
     const int shown = std::max(1, (H - FOOT_H - SIDE_LINE_H - y - 8) / rowH), first = std::max(0, std::min(listCursor - shown / 2, count - shown));
     for (int i = first; i < count && i < first + shown; ++i) {
       const bool on = i == listCursor;
+      taps.add(0, y, W, rowH, sumitsubo::TapZones::Item, T_LIST, i);
       if (on) renderer.fillRect(SIDE - 8, y, w + 16, rowH - 2);
       const std::string name = i < static_cast<int>(lists.size()) ? lists[static_cast<size_t>(i)] : "A new list...";
       const std::string mark = i < static_cast<int>(lists.size()) && lists[static_cast<size_t>(i)] == list ? "  (now)" : "";
@@ -636,6 +688,7 @@ void LookupActivity::render(RenderLock&&) {
       const bool on = focus == Focus::Keys && r == keyRow && c == keyCol;
       if (on) renderer.fillRect(x + 1, ky + 1, cellW - 2, KEY_H - 2);
       if (!*kana) continue;
+      taps.add(x, ky, cellW, KEY_H, sumitsubo::TapZones::Item, T_KEY, r * COLS + c);
       renderer.drawText(KANA_FONT, x + (cellW - renderer.getTextWidth(KANA_FONT, kana)) / 2, ky + (KEY_H - renderer.getLineHeight(KANA_FONT)) / 2, kana, !on);
     }
   const int wide = w / K_COUNT, ky = top + (ROWS - 1) * KEY_H;
@@ -643,6 +696,7 @@ void LookupActivity::render(RenderLock&&) {
     const int x = SIDE + k * wide;
     const bool on = focus == Focus::Keys && keyRow == ROWS - 1 && k == keyCol;
     renderer.drawRect(x + 2, ky + 2, wide - 4, KEY_H - 4);
+    taps.add(x, ky, wide, KEY_H, sumitsubo::TapZones::Item, T_KEY, (ROWS - 1) * COLS + k);
     if (on) renderer.fillRect(x + 2, ky + 2, wide - 4, KEY_H - 4);
     const int font = k <= K_SMALL ? READ_FONT : NOTE_FONT;
     const auto style = k <= K_SMALL ? EpdFontFamily::REGULAR : EpdFontFamily::BOLD;
@@ -666,6 +720,7 @@ void LookupActivity::render(RenderLock&&) {
       const auto& m = words[static_cast<size_t>(i)];
       const bool on = focus == Focus::Words && i == wordCursor;
       const int ry = y + i * WORD_H;
+      taps.add(0, ry, W, WORD_H, sumitsubo::TapZones::Item, T_WORD, i);
       if (on) renderer.fillRect(SIDE - 8, ry, w + 16, WORD_H - 2);
       const int fw = std::min(w * 3 / 5, renderer.getTextWidth(WORD_FONT, m.form.c_str(), EpdFontFamily::BOLD));
       renderer.drawText(WORD_FONT, SIDE, ry + (WORD_H - 2 - renderer.getLineHeight(WORD_FONT)) / 2,

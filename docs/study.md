@@ -78,6 +78,18 @@ aside for today, and the next sync finds it a new one or retires the card.
 
 **Card menu** (hold Confirm): bad sentence, suspend this card, I know this well, leave Study.
 
+### On a reader with a touch screen
+
+The Seeed Sticky has three buttons (Confirm, and the two page buttons, which are Side Up and Side
+Down here), so the rest is touch:
+
+- **The labels along the foot are the buttons.** Tap **Again**, **Good**, **Sources**, **Leave**.
+  The hints above them work the same way: tap **Easy**, **Hard** or **bad sentence**.
+- **Tap a card** to show its answer.
+- **Menu** and **Options** are a tap, since Confirm is also the power button there and cannot be held.
+- **Back** is also a swipe in from the left edge.
+- In lists, tap a row. In the Dictionary, tap the kana keys, a word, a part or a kanji directly.
+
 ## The cards
 
 <p align="center">

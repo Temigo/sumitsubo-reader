@@ -1154,6 +1154,11 @@ Rules that follow from this:
 - `src/activities/sumitsubo/LookupActivity`: kana keys, the matching words, the list picker. The
   search is `lib/Sumitsubo/Lookup` over `/sumitsubo/lookup/readings.tsv`, which the desktop writes
   once per dictionary version (sorted by reading; searched by halving, never loaded).
+- Touch: these screens are hand-drawn for six buttons, and `Touch.h` (`TapZones`) lets them say
+  where they can be tapped while they draw: a footer label is its button, a row or key is itself.
+  The loop turns a tap into the same `shortPress`/`longPress` the buttons give, so there is one
+  path of behaviour. Nothing is recorded on a reader without touch. Widths come from the screen
+  (the Sticky is 480 wide, the X3 528): measure, do not hard-code.
 - Kanji by parts: `lookup::Parts` over `parts.bin` (KRADFILE/RADKFILE, CC BY-SA 4.0, written by the
   desktop; the EDRDG acknowledgement line on that screen is a licence condition, keep it). Parts
   are pictures in the file because the reader's fonts lack some shapes. `kanji.tsv` gives the

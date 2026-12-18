@@ -5,6 +5,8 @@
 // The search itself is lib/Sumitsubo/Lookup; this file draws and reads buttons.
 #include <Lookup.h>
 
+#include "Touch.h"
+
 #include <string>
 #include <vector>
 
@@ -42,6 +44,7 @@ class LookupActivity final : public Activity {
   sumitsubo::lookup::KanjiInfo info;  // of the kanji picked
   bool haveInfo = false;
   unsigned long pressedAt[6] = {};
+  mutable sumitsubo::TapZones taps;  // where the screen can be tapped, on a reader with a touch screen
   bool longFired[6] = {};
 
   void find();

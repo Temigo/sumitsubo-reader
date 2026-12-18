@@ -94,8 +94,9 @@ uv run pio run -t upload                     # flash, with the device awake and 
 The first build downloads the ESP32 toolchain and libraries (several minutes, a few hundred
 megabytes, kept in `~/.platformio`). The firmware is then `.pio/build/default/firmware.bin`.
 
-- **Other boards:** `uv run pio run -e x4pro`, `-e x4c`, `-e sticky`, `-e papermono`. Study has
-  been used on an X3 only.
+- **Other boards:** `uv run pio run -e x4pro`, `-e x4c`, `-e sticky`, `-e papermono`. Study and the
+  Dictionary have been used on an X3. On readers with a touch screen (the Seeed Sticky, 480 wide)
+  they work by touch too; that has been tried in the simulator, not yet on a device.
 - **The first time on a new X3**, flash an official CrossPoint release from the browser tool below
   before this firmware (it sets up the device's storage layout, and can save a copy of the
   original firmware first).

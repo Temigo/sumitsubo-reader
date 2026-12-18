@@ -6,6 +6,7 @@
 #include <HalTiltSensor.h>
 
 #include <algorithm>
+#include <cstring>
 #include <ctime>
 
 #include "SdCardFontSystem.h"
@@ -30,6 +31,7 @@ constexpr int NOTE_FONT = UI_10_FONT_ID;
 constexpr int RUBY_FONT = SMALL_FONT_ID;
 const Button BUTTONS[6] = {Button::Back, Button::Confirm, Button::Left, Button::Right, Button::Up, Button::Down};
 enum { B_BACK, B_CONFIRM, B_LEFT, B_RIGHT, B_UP, B_DOWN };
+enum { T_ROW };  // what can be tapped besides the buttons' labels: a row of a list
 const char* const MENU[] = {"Bad sentence: use another", "Suspend this card", "I know this well", "Leave Study", "Cancel"};
 constexpr int MENU_N = 5;
 constexpr int OPTIONS_N = 6;
@@ -79,6 +81,7 @@ const char* kindName(const Kind k) {
 
 void StudyActivity::onEnter() {
   Activity::onEnter();
+  taps.enabled = mappedInput.hasTouch();
   // Japanese from the card's fonts when they are installed (Noto Sans/Serif JP, as for books):
   // better shapes than the built-in subset, and the rare kanji it lacks. Borrowed the way
   // Matcha's word-lookup panel borrows them, and given back in onExit().
@@ -181,6 +184,21 @@ void StudyActivity::loop() {
   } else {
     halTiltSensor.clearPendingEvents();
   }
+  // A tap, where there is a touch screen: on a label along the foot it is that button, on a card
+  // waiting to be shown it is Show, on a row it is that row.
+  int tapGroup = -1, tapIndex = 0;
+  int tx = 0, ty = 0;
+  if (taps.enabled && mappedInput.wasScreenTapped(tx, ty)) {
+    sumitsubo::TapZones::Zone z{};
+    bool hit = false;
+    {
+      RenderLock look;
+      hit = taps.at(tx, ty, z);
+    }
+    if (hit && z.kind == sumitsubo::TapZones::Press) shortPress[z.group] = true;
+    if (hit && z.kind == sumitsubo::TapZones::Hold) longPress[z.group] = true;
+    if (hit && z.kind == sumitsubo::TapZones::Item) tapGroup = z.group, tapIndex = z.index;
+  }
   auto setHints = [&](const bool hidden) {
     hintsHidden = hidden;
     prefs.hints = !hidden;
@@ -188,7 +206,7 @@ void StudyActivity::loop() {
   };
   bool any = false;
   for (int i = 0; i < 6; ++i) any |= shortPress[i] || longPress[i];
-  if (!any) return;
+  if (!any && tapGroup < 0) return;
   RenderLock lock;  // the render task draws from what the buttons change
   const Screen before = screen;
   bool redraw = false;
@@ -236,6 +254,7 @@ void StudyActivity::loop() {
       }
       break;
     case Screen::Options:
+      if (tapGroup == T_ROW && tapIndex < OPTIONS_N) optionCursor = tapIndex, shortPress[B_CONFIRM] = true;
       if (shortPress[B_BACK]) screen = Screen::Today;
       if (shortPress[B_DOWN]) optionCursor = (optionCursor + 1) % OPTIONS_N, redraw = true;
       if (shortPress[B_UP]) optionCursor = (optionCursor + OPTIONS_N - 1) % OPTIONS_N, redraw = true;
@@ -256,6 +275,7 @@ void StudyActivity::loop() {
         redraw = true;
       }
       const int n = static_cast<int>(rows().size());
+      if (tapGroup == T_ROW && tapIndex < n) sourceCursor = tapIndex, redraw = true;  // then Study this, at the foot
       if (shortPress[B_BACK]) screen = Screen::Today;
       if (shortPress[B_DOWN] && sourceCursor + 1 < n) ++sourceCursor, redraw = true;
       if (shortPress[B_UP] && sourceCursor > 0) --sourceCursor, redraw = true;
@@ -333,6 +353,7 @@ void StudyActivity::loop() {
       if ((shortPress[B_UP] || shortPress[B_LEFT]) && entryFrom > 0) entryFrom = 0, redraw = true;
       break;
     case Screen::Menu:
+      if (tapGroup == T_ROW && tapIndex < MENU_N) menuCursor = tapIndex, shortPress[B_CONFIRM] = true;
       if (shortPress[B_BACK]) screen = menuFrom;
       if (shortPress[B_DOWN]) menuCursor = (menuCursor + 1) % MENU_N, redraw = true;
       if (shortPress[B_UP]) menuCursor = (menuCursor + MENU_N - 1) % MENU_N, redraw = true;
@@ -413,15 +434,33 @@ void StudyActivity::drawFooter(const char* back, const char* confirm, const char
     int x = SIDE;
     std::string all = side;
     size_t start = 0;
+    // the gap between hints shrinks, on a narrow screen, until they all fit
+    int total = 0, count = 1;
+    for (size_t a = 0;;) {
+      const size_t tab = all.find('\t', a);
+      const std::string part = all.substr(a, tab == std::string::npos ? std::string::npos : tab - a);
+      const size_t bar = part.find('|');
+      total += renderer.getTextWidth(RUBY_FONT, part.substr(0, bar).c_str()) + 8 +
+               (bar == std::string::npos ? 0 : renderer.getTextWidth(NOTE_FONT, part.substr(bar + 1).c_str(), EpdFontFamily::BOLD));
+      if (tab == std::string::npos) break;
+      a = tab + 1;
+      ++count;
+    }
+    const int gap = count > 1 ? std::max(8, std::min(28, (w - 2 * SIDE - total) / (count - 1))) : 28;
     for (;;) {
       const size_t tab = all.find('\t', start);
       const std::string part = all.substr(start, tab == std::string::npos ? std::string::npos : tab - start);
       const size_t bar = part.find('|');
       const std::string name = part.substr(0, bar), action = bar == std::string::npos ? "" : part.substr(bar + 1);
+      const int from = x;
       renderer.drawText(RUBY_FONT, x, y + 6, name.c_str());
       x += renderer.getTextWidth(RUBY_FONT, name.c_str()) + 8;
       renderer.drawText(NOTE_FONT, x, y + 3, action.c_str(), true, EpdFontFamily::BOLD);
-      x += renderer.getTextWidth(NOTE_FONT, action.c_str(), EpdFontFamily::BOLD) + 28;
+      x += renderer.getTextWidth(NOTE_FONT, action.c_str(), EpdFontFamily::BOLD) + gap;
+      // a hint that names one button is that button when tapped
+      if (name == "Hold Back") taps.add(from - 10, y - 6, x - from - gap + 20, SIDE_LINE_H + 6, sumitsubo::TapZones::Hold, B_BACK);
+      else if (name == "Side Up") taps.add(from - 10, y - 6, x - from - gap + 20, SIDE_LINE_H + 6, sumitsubo::TapZones::Press, B_UP);
+      else if (name == "Down" || name == "Side Down") taps.add(from - 10, y - 6, x - from - gap + 20, SIDE_LINE_H + 6, sumitsubo::TapZones::Press, B_DOWN);
       if (tab == std::string::npos) break;
       start = tab + 1;
     }
@@ -437,6 +476,7 @@ void StudyActivity::drawFooter(const char* back, const char* confirm, const char
     const int nw = renderer.getTextWidth(RUBY_FONT, names[i]);
     renderer.drawText(RUBY_FONT, x + (cell - nw) / 2, top + 6, names[i]);
     if (!live) continue;  // the cell stays, so the others never shift; it just does nothing now
+    taps.add(x, top, cell, FOOT_H, std::strstr(actions[i], "(hold)") || !std::strcmp(actions[i], "Menu") ? sumitsubo::TapZones::Hold : sumitsubo::TapZones::Press, i);
     const int aw = renderer.getTextWidth(NOTE_FONT, actions[i], EpdFontFamily::BOLD);
     renderer.drawText(NOTE_FONT, x + (cell - aw) / 2, top + 22, actions[i], true, EpdFontFamily::BOLD);
   }
@@ -560,6 +600,7 @@ int StudyActivity::drawSenses(const std::string& gloss, const int x, int y, cons
 
 void StudyActivity::render(RenderLock&&) {
   renderer.clearScreen();
+  taps.clear();
   const int w = renderer.getScreenWidth() - 2 * SIDE;
   switch (screen) {
     case Screen::Message:
@@ -597,6 +638,7 @@ void StudyActivity::render(RenderLock&&) {
       int y = HEADER_H + 40;
       const int rowH = renderer.getLineHeight(TEXT_FONT) + 22;
       for (int i = 0; i < MENU_N; ++i) {
+        taps.add(0, y - 8, renderer.getScreenWidth(), rowH, sumitsubo::TapZones::Item, T_ROW, i);
         if (i == menuCursor) renderer.fillRect(SIDE - 8, y - 8, w + 16, rowH - 6);
         renderer.drawText(TEXT_FONT, SIDE, y, MENU[i], i != menuCursor);
         y += rowH;
@@ -650,9 +692,16 @@ void StudyActivity::drawToday() const {
   y += renderer.getLineHeight(RUBY_FONT) + 6;
   const std::string kinds = std::to_string(c.byKind[0]) + " word  -  " + std::to_string(c.byKind[1]) + " kanji  -  " +
                             std::to_string(c.byKind[2]) + " collocation  -  " + std::to_string(c.byKind[3]) + " contrast";
-  renderer.drawText(NOTE_FONT, SIDE, y, kinds.c_str());
-  y += renderer.getLineHeight(NOTE_FONT) + 30;
-  drawWrapped(NOTE_FONT, "To study one source only, or to see how far along each one is, open Sources. Hold Confirm for the options.", SIDE, y, w, 3);
+  y = drawWrapped(NOTE_FONT, kinds, SIDE, y, w, 2) + 30;   // two lines on a narrow screen
+  if (taps.enabled) {  // where Confirm cannot be held (it is the power button too), the options are a tap away
+    const int below = drawWrapped(NOTE_FONT, "To study one source only, or to see how far along each one is, open Sources.", SIDE, y, w, 3) + 18;
+    const int bw = renderer.getTextWidth(TEXT_FONT, "Options", EpdFontFamily::BOLD) + 36, bh = renderer.getLineHeight(TEXT_FONT) + 16;
+    renderer.drawRect(SIDE, below, bw, bh);
+    renderer.drawText(TEXT_FONT, SIDE + 18, below + 8, "Options", true, EpdFontFamily::BOLD);
+    taps.add(SIDE - 8, below - 8, bw + 16, bh + 16, sumitsubo::TapZones::Hold, B_CONFIRM);
+  } else {
+    drawWrapped(NOTE_FONT, "To study one source only, or to see how far along each one is, open Sources. Hold Confirm for the options.", SIDE, y, w, 3);
+  }
   drawFooter("Home", "Start", "Sources", "Start", nullptr);
 }
 
@@ -709,7 +758,7 @@ void StudyActivity::badSentence() {
 void StudyActivity::drawOptions() const {
   const int w = renderer.getScreenWidth() - 2 * SIDE;
   drawHeader("STUDY", "options");
-  const char* const names[OPTIONS_N] = {"Button hints on cards", "Books: mark new words", "Books: furigana only where needed",
+  const char* const names[OPTIONS_N] = {"Button hints on cards", "Books: mark new words", "Books: furigana where needed",
                                         "Tilt to answer a card", "Cards: smooth letters", "Cards: the tested word"};
   const char* const notes[OPTIONS_N] = {
       "Also switched by holding Side Down on a card.",
@@ -725,12 +774,14 @@ void StudyActivity::drawOptions() const {
     const int top = y;
     const int rowH = renderer.getLineHeight(TEXT_FONT) + 14;
     if (i == optionCursor) renderer.fillRect(SIDE - 8, top - 6, w + 16, rowH);
-    renderer.drawText(TEXT_FONT, SIDE, y, names[i], i != optionCursor, EpdFontFamily::BOLD);
     const char* const v = i == MARK_OPTION ? (prefs.mark == 2 ? "Box" : prefs.mark == 3 ? "Underline" : prefs.mark == 1 ? "Grey" : "Thin line")
                                            : values[i] ? "On" : "Off";
-    renderer.drawText(TEXT_FONT, SIDE + w - renderer.getTextWidth(TEXT_FONT, v, EpdFontFamily::BOLD), y, v, i != optionCursor, EpdFontFamily::BOLD);
+    const int vw = renderer.getTextWidth(TEXT_FONT, v, EpdFontFamily::BOLD);
+    renderer.drawText(TEXT_FONT, SIDE, y, renderer.truncatedText(TEXT_FONT, names[i], w - vw - 14, EpdFontFamily::BOLD).c_str(), i != optionCursor, EpdFontFamily::BOLD);
+    renderer.drawText(TEXT_FONT, SIDE + w - vw, y, v, i != optionCursor, EpdFontFamily::BOLD);
     y += rowH + 4;
     y = drawWrapped(NOTE_FONT, notes[i], SIDE, y, w, 3) + 22;
+    taps.add(0, top - 6, renderer.getScreenWidth(), y - top - 4, sumitsubo::TapZones::Item, T_ROW, i);
   }
   drawFooter("Back", "Change", "", "", "Side Up / Down|move");
 }
@@ -747,10 +798,11 @@ void StudyActivity::drawCard(const bool back) const {
   if (!back) {
     const bool many = card.sentences.size() > 1;
     const bool has = !card.sentences.empty();
+    taps.add(0, HEADER_H, renderer.getScreenWidth(), renderer.getScreenHeight() - FOOT_H - SIDE_LINE_H - HEADER_H, sumitsubo::TapZones::Press, B_CONFIRM);
     drawFooter(study.canUndo() ? "Undo" : "Leave", "Show", "Show", "Show",
                many ? "Side Up / Down|next sentence\tHold Back|bad one" : has ? "Hold Back|bad sentence" : "");
   } else {
-    drawFooter(study.canUndo() ? "Undo" : "Leave", definitionCut ? "Show all" : "Menu (hold)", "Again", "Good",
+    drawFooter(study.canUndo() ? "Undo" : "Leave", definitionCut ? "Show all" : taps.enabled ? "Menu" : "Menu (hold)", "Again", "Good",
                card.sentences.empty() ? "Side Up|Easy\tSide Down|Hard" : "Side Up|Easy\tDown|Hard\tHold Back|bad sentence");
   }
 }
@@ -1024,15 +1076,17 @@ void StudyActivity::drawSources() const {
   for (int i = first; i < lastShown; ++i) {
     const auto& s = list[static_cast<size_t>(i)];
     const bool on = i == sourceCursor;
+    taps.add(0, y + 2, renderer.getScreenWidth(), rowH, sumitsubo::TapZones::Item, T_ROW, i);
     if (on) renderer.fillRect(SIDE - 8, y + 2, w + 16, rowH - 2);
     const bool ink = !on;
     const std::string pct = std::to_string(s.readablePct) + "%";
     const int pw = renderer.getTextWidth(WORD_FONT, pct.c_str(), EpdFontFamily::BOLD);
+    const int rw = std::max(60, renderer.getTextWidth(RUBY_FONT, "readable"));
     const char* tag = sourcePage != 0 ? "" : s.source.priority == 1 ? "  [First]" : s.source.priority == 3 ? "  [Later]" : "";
-    renderer.drawText(TEXT_FONT, SIDE, y + 16, renderer.truncatedText(TEXT_FONT, (s.source.title + tag).c_str(), w - pw - 90, EpdFontFamily::BOLD).c_str(), ink,
+    renderer.drawText(TEXT_FONT, SIDE, y + 16, renderer.truncatedText(TEXT_FONT, (s.source.title + tag).c_str(), w - pw - rw - 30, EpdFontFamily::BOLD).c_str(), ink,
                       EpdFontFamily::BOLD);
-    renderer.drawText(WORD_FONT, SIDE + w - pw - 66, y + 8, pct.c_str(), ink, EpdFontFamily::BOLD);
-    renderer.drawText(RUBY_FONT, SIDE + w - 60, y + 24, "readable", ink);
+    renderer.drawText(WORD_FONT, SIDE + w - pw - rw - 6, y + 8, pct.c_str(), ink, EpdFontFamily::BOLD);
+    renderer.drawText(RUBY_FONT, SIDE + w - rw, y + 24, "readable", ink);
     const int barY = y + 58;
     renderer.drawRect(SIDE, barY, w, 9, ink);
     renderer.fillRect(SIDE, barY, w * std::min(100, s.readablePct) / 100, 9, ink);
