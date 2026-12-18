@@ -31,7 +31,8 @@ enum class HomeMenuItem {
   FILE_TRANSFER,
   READING_STATS,
   SETTINGS_MENU,
-  STUDY  // Sumitsubo
+  STUDY,      // Sumitsubo
+  DICTIONARY  // Sumitsubo: look a word up by typing its reading
 };
 
 /**
@@ -120,6 +121,7 @@ class ActivityManager {
   void goToFileTransfer();
   void goToReadingStats();
   void goToStudy();  // Sumitsubo
+  void goToDictionary();  // Sumitsubo
   void goToJoinNetwork();  // File Transfer straight into Join Network (post heap-defrag reboot)
   void goToUsbDrive();
   // openSection jumps straight into one group (End = the section list).

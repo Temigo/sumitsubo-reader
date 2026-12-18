@@ -1,3 +1,4 @@
+#include "sumitsubo/LookupActivity.h"  // Sumitsubo
 #include "sumitsubo/StudyActivity.h"  // Sumitsubo
 #include "ActivityManager.h"
 
@@ -352,6 +353,10 @@ void ActivityManager::goToFileTransfer() {
 
 void ActivityManager::goToReadingStats() {
   replaceActivity(std::make_unique<ReadingStatsActivity>(renderer, mappedInput));
+}
+
+void ActivityManager::goToDictionary() {  // Sumitsubo
+  replaceActivity(std::make_unique<LookupActivity>(renderer, mappedInput));
 }
 
 void ActivityManager::goToStudy() {  // Sumitsubo

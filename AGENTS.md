@@ -1149,6 +1149,16 @@ Rules that follow from this:
 - The order of new cards and the target retention are the desktop's decisions; the firmware
   follows them (`Fixed::order`, `fsrs::setRetention`). Change them there, not here.
 
+**The Dictionary (Home, under Study)**
+
+- `src/activities/sumitsubo/LookupActivity`: kana keys, the matching words, the list picker. The
+  search is `lib/Sumitsubo/Lookup` over `/sumitsubo/lookup/readings.tsv`, which the desktop writes
+  once per dictionary version (sorted by reading; searched by halving, never loaded).
+- An entry opens in Matcha's `DictionaryDefinitionActivity`, through `japanese_nested::lookup`.
+  Saving is Matcha's sentence mining with the word list as the "book" and the word as its own
+  sentence; the desktop turns each list into a source (`read_saved`).
+- Not yet done: finding a kanji by its components.
+
 **Memory**
 
 - An X3 has about 100 KB of memory free, shared with fonts and the screen. Nothing in

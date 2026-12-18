@@ -12,6 +12,7 @@
 #include <unordered_map>
 
 #include "Study.h"
+#include "Lookup.h"
 #include "ReaderLink.h"
 using namespace sumitsubo;
 namespace fs = std::filesystem;
@@ -197,6 +198,51 @@ int main(int argc, char** argv) {
     CHECK(peak < 40 * 1024);
     CHECK(heapNow == before);
     fs::remove_all(card + "/sumitsubo/log");
+  }
+  // The Dictionary: typing kana, and finding a prefix in the desktop's index of readings.
+  {
+    using namespace lookup;
+    CHECK(voiced("か") == "が" && voiced("が") == "か" && voiced("は") == "ば" && voiced("ば") == "ぱ" && voiced("ぱ") == "は");
+    CHECK(voiced("あ") == "あ" && voiced("") == "" && voiced("とうき") == "とうぎ" && voiced("う") == "ゔ");
+    CHECK(small("つ") == "っ" && small("っ") == "つ" && small("きや") == "きゃ" && small("か") == "か");
+    CHECK(withoutLast("けんしゅ") == "けんし" && withoutLast("あ") == "" && withoutLast("") == "");
+    CHECK(lists(store).size() >= 1);
+    std::vector<Match> got;
+    bool more = false;
+    if (!search(store, "けんしゅつ", 0, 6, got, more)) {
+      std::printf("no word index on this card (sumitsubo sync writes one): the search checks were skipped\n");
+    } else {
+      CHECK(!got.empty() && got[0].reading == "けんしゅつ");
+      bool exact = false;
+      for (const auto& m : got) {
+        CHECK(m.reading.compare(0, 15, "けんしゅつ") == 0 && !m.form.empty());
+        exact |= m.form == "検出";
+      }
+      CHECK(exact);
+      // every entry of a prefix, a page at a time, is what reading the whole file gives
+      std::vector<std::string> all, paged;
+      store.lines(READINGS_FILE, [&](uint32_t, const std::string& line) {
+        if (line.compare(0, 6, "かん") == 0 && line.find('\t') != std::string::npos) all.push_back(line);
+        return true;
+      });
+      for (size_t skip = 0;; skip += 50) {
+        CHECK(search(store, "かん", skip, 50, got, more));
+        for (const auto& m : got) paged.push_back(m.reading + "\t" + m.form);
+        if (!more) break;
+      }
+      std::printf("lookup: %zu readings begin with かん\n", all.size());
+      CHECK(all.size() > 100 && all == paged);
+      CHECK(search(store, "あ", 0, 3, got, more) && got.size() == 3 && more && got[0].reading == "あ");   // the file's first lines
+      CHECK(search(store, "ん", 0, 500, got, more) && !got.empty());                                       // and its last
+      CHECK(search(store, "んんんん", 0, 5, got, more) && got.empty() && !more);
+      CHECK(search(store, "けんしゅつきのこうせいをじどうか", 0, 5, got, more) && got.empty());
+      remember(store, Match{"けんしゅつ", "検出"});
+      remember(store, Match{"こうせい", "較正"});
+      remember(store, Match{"けんしゅつ", "検出"});
+      const auto r = recent(store);
+      CHECK(r.size() == 2 && r[0].form == "検出" && r[1].form == "較正");
+      store.remove(RECENT_FILE);
+    }
   }
   Study st(store);
   CHECK(st.load(day));

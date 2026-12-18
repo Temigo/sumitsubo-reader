@@ -23,6 +23,7 @@ struct TabIcons {
 constexpr TabIcons ICONS[HomeTabBar::COUNT] = {
     {HomeIcon, HomeFilledIcon},   {LibraryTabIcon, LibraryTabFilledIcon},   {TransferTabIcon, TransferTabFilledIcon},
     {StatsIcon, StatsFilledIcon}, {SettingsTabIcon, SettingsTabFilledIcon}, {StudyTabIcon, StudyTabFilledIcon},  // Sumitsubo: Study
+    {DictionaryTabIcon, DictionaryTabFilledIcon},  // Sumitsubo: Dictionary
 };
 
 // Horizontal band the slots divide up: the theme's side padding, so the outer icons line up with
@@ -147,6 +148,9 @@ void HomeTabBar::activate(const HomeTab tab, const HomeTab current) {
       break;
     case HomeTab::Study:  // Sumitsubo
       activityManager.goToStudy();
+      break;
+    case HomeTab::Dictionary:  // Sumitsubo
+      activityManager.goToDictionary();
       break;
     default:
       break;

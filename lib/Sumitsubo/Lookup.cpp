@@ -1,0 +1,149 @@
+#include "Lookup.h"
+
+#include <algorithm>
+#include <cstring>
+
+#include "Deck.h"
+
+namespace sumitsubo::lookup {
+namespace {
+constexpr size_t LINE_MAX = 512;  // longer than any line the desktop writes
+constexpr uint32_t CLOSE_ENOUGH = 4096;
+
+// The line that starts at `at`: its reading and form, and where the next line starts. False at the end.
+bool lineAt(Store& store, const int file, const uint32_t at, Match& m, uint32_t& next) {
+  char buf[LINE_MAX];
+  const size_t got = store.readFile(file, at, buf, sizeof buf);
+  if (!got) return false;
+  const char* end = static_cast<const char*>(std::memchr(buf, '\n', got));
+  const size_t len = end ? static_cast<size_t>(end - buf) : got;
+  next = at + static_cast<uint32_t>(len) + 1;
+  const char* tab = static_cast<const char*>(std::memchr(buf, '\t', len));
+  if (!tab) {
+    m.reading.assign(buf, len);
+    m.form.clear();
+    return true;
+  }
+  m.reading.assign(buf, static_cast<size_t>(tab - buf));
+  m.form.assign(tab + 1, len - static_cast<size_t>(tab - buf) - 1);
+  return true;
+}
+
+// The start of the first line that begins at or after `at`.
+uint32_t lineStartFrom(Store& store, const int file, const uint32_t at, const uint32_t size) {
+  if (at == 0) return 0;
+  char buf[LINE_MAX];
+  uint32_t pos = at - 1;
+  while (pos < size) {
+    const size_t got = store.readFile(file, pos, buf, sizeof buf);
+    if (!got) break;
+    if (const char* nl = static_cast<const char*>(std::memchr(buf, '\n', got))) return pos + static_cast<uint32_t>(nl - buf) + 1;
+    pos += static_cast<uint32_t>(got);
+  }
+  return size;
+}
+
+bool startsWith(const std::string& s, const std::string& prefix) { return s.compare(0, prefix.size(), prefix) == 0; }
+
+// Pairs and triples of kana that the voicing key steps through, and pairs for the small key.
+const char* const VOICED[] = {"かが", "きぎ", "くぐ", "けげ", "こご", "さざ", "しじ", "すず", "せぜ", "そぞ", "ただ", "ちぢ", "つづ",
+                              "てで", "とど", "はばぱ", "ひびぴ", "ふぶぷ", "へべぺ", "ほぼぽ", "うゔ"};
+const char* const SMALL[] = {"あぁ", "いぃ", "うぅ", "えぇ", "おぉ", "つっ", "やゃ", "ゆゅ", "よょ", "わゎ"};
+
+size_t lastCharStart(const std::string& s) {
+  size_t i = s.size();
+  while (i > 0 && (static_cast<unsigned char>(s[i - 1]) & 0xC0) == 0x80) --i;
+  return i > 0 ? i - 1 : 0;
+}
+
+template <size_t N>
+std::string stepped(const std::string& text, const char* const (&cycles)[N]) {
+  if (text.empty()) return text;
+  const size_t at = lastCharStart(text);
+  const std::string last = text.substr(at);
+  for (const char* cycle : cycles) {
+    const std::string all = cycle;
+    for (size_t i = 0; i + last.size() <= all.size(); i += last.size()) {  // every kana here is three bytes
+      if (all.compare(i, last.size(), last) != 0) continue;
+      const size_t nextAt = i + last.size() < all.size() ? i + last.size() : 0;
+      return text.substr(0, at) + all.substr(nextAt, last.size());
+    }
+  }
+  return text;
+}
+}  // namespace
+
+bool search(Store& store, const std::string& prefix, const size_t skip, const size_t max, std::vector<Match>& out, bool& more) {
+  out.clear();
+  more = false;
+  const uint32_t size = store.size(READINGS_FILE);
+  const int file = store.openFile(READINGS_FILE, false);
+  if (file < 0 || size == 0) {
+    if (file >= 0) store.closeFile(file);
+    return false;
+  }
+  // `lo` is the start of a line whose reading comes before the prefix (or the file's start); the
+  // first match is at or before `hi`.
+  uint32_t lo = 0, hi = size;
+  Match m;
+  uint32_t next = 0;
+  while (hi - lo > CLOSE_ENOUGH) {
+    const uint32_t at = lineStartFrom(store, file, lo + (hi - lo) / 2, size);
+    if (at <= lo || at >= hi || !lineAt(store, file, at, m, next)) break;
+    if (m.reading < prefix) lo = at;
+    else hi = at;
+  }
+  uint32_t at = lo;
+  size_t seen = 0;
+  while (at < size && lineAt(store, file, at, m, next)) {
+    at = next;
+    if (m.reading < prefix && !startsWith(m.reading, prefix)) continue;
+    if (!startsWith(m.reading, prefix)) break;  // past the last one
+    if (m.form.empty()) continue;
+    if (seen++ < skip) continue;
+    if (out.size() >= max) {
+      more = true;
+      break;
+    }
+    out.push_back(m);
+  }
+  store.closeFile(file);
+  return true;
+}
+
+std::string voiced(const std::string& kana) { return stepped(kana, VOICED); }
+std::string small(const std::string& kana) { return stepped(kana, SMALL); }
+std::string withoutLast(const std::string& text) { return text.empty() ? text : text.substr(0, lastCharStart(text)); }
+
+std::vector<std::string> lists(Store& store) {
+  std::vector<std::string> out;
+  store.lines(LISTS_FILE, [&](uint32_t, const std::string& line) {
+    if (!line.empty() && out.size() < 24) out.push_back(line);
+    return true;
+  });
+  if (out.empty()) out.push_back(DEFAULT_LIST);
+  return out;
+}
+
+std::vector<Match> recent(Store& store) {
+  std::vector<Match> out;
+  store.lines(RECENT_FILE, [&](uint32_t, const std::string& line) {
+    const size_t tab = line.find('\t');
+    if (tab != std::string::npos && out.size() < RECENT_KEPT) out.push_back(Match{line.substr(0, tab), line.substr(tab + 1)});
+    return true;
+  });
+  return out;
+}
+
+void remember(Store& store, const Match& m) {
+  std::string text = m.reading + "\t" + m.form + "\n";
+  size_t kept = 1;
+  for (const auto& old : recent(store)) {
+    if (old.form == m.form && old.reading == m.reading) continue;
+    if (kept++ >= RECENT_KEPT) break;
+    text += old.reading + "\t" + old.form + "\n";
+  }
+  store.write(RECENT_FILE, text);
+}
+
+}  // namespace sumitsubo::lookup

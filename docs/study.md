@@ -132,6 +132,29 @@ Readable, the marks and the furigana follow the reviews you do, without waiting 
 "In Study" goes by the last sync. The word lists the reader uses are compact and can be wrong
 about one word in a few thousand.
 
+## The Dictionary
+
+<img src="images/sumitsubo/dictionary.png" width="230" alt="The Dictionary: kana keys and the words that match">
+
+**Dictionary**, on the Home screen under Study, looks a word up with no book open: for a word met
+on paper. Type its reading on the kana keys and the words that begin so are listed below, common
+ones first. Open one to see its entry, in the same panel as a lookup in a book.
+
+| | |
+|---|---|
+| The keys | **Left / Right** and **Side Up / Down**: move. **Confirm**: type. **Back**: delete; with nothing typed, Home |
+| ゛゜ and 小 | change the last kana: か to が, は to ば to ぱ; つ to っ, や to ゃ |
+| The words | **Side Down** from the last row of keys goes into them. **Confirm** or **Right**: open. **Back**: the keys |
+| In an entry | **Confirm**: save the word. **Back**: close |
+| List | the word list a saved word goes to: one of yours, or a new one |
+
+A saved word goes to a **word list**: "Looked up" unless you choose another, for example one per
+paper book. Lists are made here (List, A new list) or in the desktop program (Add a source). At
+the next sync each list becomes a source of its own, and its words get cards ahead of other new
+cards. A card made this way has no sentence: the word stands alone.
+
+With nothing typed, the words you opened last are listed.
+
 ## Syncing
 
 On the computer, with the card in a card reader:
@@ -180,6 +203,8 @@ Transfer, with `sumitsubo sync http://127.0.0.1:8080`.
 
 ## If something is wrong
 
+- **The Dictionary says there is no word index.** It is written by the desktop program (0.11.0 or
+  later) at the next sync: about 8 MB, once.
 - **"No deck on the card."** Run `sumitsubo card-setup` or `sumitsubo sync` with the card in the computer.
 - **"This deck is from an older desktop program."** Update the desktop program (0.10.0 or later), then sync again.
 - **"Reading your deck..." stays for a while.** After a sync the device prepares its own record of
