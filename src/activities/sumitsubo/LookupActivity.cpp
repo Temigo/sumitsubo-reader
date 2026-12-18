@@ -46,8 +46,10 @@ const char* const KANA[5][COLS] = {
     {"お", "こ", "そ", "と", "の", "ほ", "も", "よ", "ろ", ""},
 };
 // The last row: five keys, two columns wide each.
-enum { K_VOICED, K_SMALL, K_DELETE, K_CLEAR, K_LIST, K_COUNT };
-const char* const ACTIONS[K_COUNT] = {"゛゜", "小", "Delete", "Clear", "List"};
+enum { K_VOICED, K_SMALL, K_DELETE, K_CLEAR, K_PARTS, K_LIST, K_COUNT };
+const char* const ACTIONS[K_COUNT] = {"゛゜", "小", "Delete", "Clear", "Parts", "List"};
+// The page of parts: a grid of small pictures, and under it the kanji that have the chosen ones.
+constexpr int PART_ROWS = 6, PART_CELL = 48, FOUND_COLS = 10, FOUND_ROWS = 2;
 }  // namespace
 
 void LookupActivity::onEnter() {
@@ -63,6 +65,7 @@ void LookupActivity::onEnter() {
   while (!kept.empty() && (kept.back() == '\n' || kept.back() == '\r')) kept.pop_back();
   list = kept.empty() ? lists.front() : kept;
   if (std::find(lists.begin(), lists.end(), list) == lists.end()) lists.push_back(list);  // one made here, not yet synced
+  parts.open(store);
   find();
   requestUpdate();
 }
@@ -74,12 +77,18 @@ void LookupActivity::onExit() {
 }
 
 int LookupActivity::wordRows() const {
+  if (!picked.empty()) return std::max(1, (renderer.getScreenHeight() - FOOT_H - SIDE_LINE_H - 4 - (HEADER_H + 70)) / WORD_H);
   const int top = HEADER_H + 62 + ROWS * KEY_H + 12, bottom = renderer.getScreenHeight() - FOOT_H - SIDE_LINE_H - 4;
   return std::max(1, (bottom - top) / WORD_H);
 }
 
 // What is listed for the kana typed so far: the matches, or with nothing typed the words last opened.
 void LookupActivity::find() {
+  if (!picked.empty()) {  // the words written with the kanji picked
+    haveIndex = sumitsubo::lookup::wordsWith(store, picked, page * static_cast<size_t>(wordRows()), static_cast<size_t>(wordRows()), words, more);
+    wordCursor = std::min(wordCursor, std::max(0, static_cast<int>(words.size()) - 1));
+    return;
+  }
   if (query.empty()) {
     words = sumitsubo::lookup::recent(store);
     more = false;
@@ -98,6 +107,14 @@ void LookupActivity::type(const char* kana) {
   wordCursor = 0;
   note.clear();
   find();
+}
+
+// The kanji that have every part chosen, a screenful at a time.
+void LookupActivity::findKanji() {
+  found.clear();
+  foundTotal = 0;
+  if (!chosen.empty()) parts.kanjiWith(chosen, foundPage * FOUND_COLS * FOUND_ROWS, FOUND_COLS * FOUND_ROWS, found, foundTotal);
+  kanjiCursor = std::min(kanjiCursor, std::max(0, static_cast<int>(found.size()) - 1));
 }
 
 void LookupActivity::pickList(const std::string& name) {
@@ -191,7 +208,7 @@ void LookupActivity::loop() {
       if (shortPress[B_LEFT]) keyCol = (keyCol + cols - 1) % cols;
       if (shortPress[B_RIGHT]) keyCol = (keyCol + 1) % cols;
       if (shortPress[B_UP] && keyRow > 0) {
-        if (keyRow == ROWS - 1) keyCol = std::min(COLS - 1, keyCol * 2);  // from a wide key to the kana above it
+        if (keyRow == ROWS - 1) keyCol = std::min(COLS - 1, keyCol * COLS / K_COUNT);  // from a wide key to the kana above it
         --keyRow;
       }
       if (shortPress[B_DOWN]) {
@@ -199,7 +216,7 @@ void LookupActivity::loop() {
           ++keyRow;
         } else if (keyRow == ROWS - 2) {
           ++keyRow;
-          keyCol = std::min(static_cast<int>(K_COUNT) - 1, keyCol / 2);
+          keyCol = std::min(static_cast<int>(K_COUNT) - 1, keyCol * K_COUNT / COLS);
         } else if (n) {  // below the keys: the words
           focus = Focus::Words;
           wordCursor = 0;
@@ -226,6 +243,13 @@ void LookupActivity::loop() {
             case K_SMALL: query = sumitsubo::lookup::small(query); break;
             case K_DELETE: query = sumitsubo::lookup::withoutLast(query); break;
             case K_CLEAR: query.clear(); break;
+            case K_PARTS:
+              if (parts.ready()) {
+                focus = Focus::Parts;
+              } else {
+                note = "No kanji parts on the card yet. On the desktop: sumitsubo setup, then sync.";
+              }
+              break;
             case K_LIST:
               focus = Focus::Lists;
               listCursor = static_cast<int>(std::find(lists.begin(), lists.end(), list) - lists.begin());
@@ -234,13 +258,91 @@ void LookupActivity::loop() {
           }
           page = 0;
           wordCursor = 0;
-          if (keyCol != K_LIST) find();
+          if (keyCol != K_LIST && keyCol != K_PARTS) find();
         }
       }
       break;
     }
+    case Focus::Parts: {
+      const int count = parts.count(), rows = (count + COLS - 1) / COLS;
+      int row = partCursor / COLS, col = partCursor % COLS;
+      if (shortPress[B_LEFT]) col = (col + COLS - 1) % COLS;
+      if (shortPress[B_RIGHT]) col = (col + 1) % COLS;
+      if (shortPress[B_UP] && row > 0) --row;
+      if (shortPress[B_DOWN]) {
+        if (row + 1 < rows) ++row;
+        else if (!found.empty()) focus = Focus::Kanji;
+      }
+      partCursor = std::min(count - 1, row * COLS + col);
+      if (partCursor / COLS < partTop) partTop = partCursor / COLS;
+      if (partCursor / COLS >= partTop + PART_ROWS) partTop = partCursor / COLS - PART_ROWS + 1;
+      if (shortPress[B_CONFIRM]) {  // choose it, or let it go
+        const auto it = std::find(chosen.begin(), chosen.end(), partCursor);
+        if (it != chosen.end()) chosen.erase(it);
+        else if (chosen.size() < 8) chosen.push_back(partCursor);
+        foundPage = 0;
+        kanjiCursor = 0;
+        findKanji();
+      }
+      if (longPress[B_CONFIRM] && !found.empty()) focus = Focus::Kanji;  // on to the kanji found
+      if (shortPress[B_BACK]) {
+        if (chosen.empty()) {
+          focus = Focus::Keys;
+        } else {
+          chosen.pop_back();
+          foundPage = 0;
+          findKanji();
+        }
+      }
+      break;
+    }
+    case Focus::Kanji: {
+      const int shown = static_cast<int>(found.size());
+      const size_t per = FOUND_COLS * FOUND_ROWS;
+      if (shortPress[B_BACK] || !shown) focus = Focus::Parts;
+      if (shortPress[B_LEFT] && kanjiCursor > 0) --kanjiCursor;
+      if (shortPress[B_RIGHT] && kanjiCursor + 1 < shown) ++kanjiCursor;
+      if (shortPress[B_UP]) {
+        if (kanjiCursor >= FOUND_COLS) {
+          kanjiCursor -= FOUND_COLS;
+        } else if (foundPage > 0) {
+          --foundPage;
+          findKanji();
+        } else {
+          focus = Focus::Parts;
+        }
+      }
+      if (shortPress[B_DOWN]) {
+        if (kanjiCursor + FOUND_COLS < shown) {
+          kanjiCursor += FOUND_COLS;
+        } else if ((foundPage + 1) * per < foundTotal) {
+          ++foundPage;
+          kanjiCursor = 0;
+          findKanji();
+        }
+      }
+      if (shortPress[B_CONFIRM] && kanjiCursor < shown) {  // its words
+        picked = sumitsubo::lookup::utf8(found[static_cast<size_t>(kanjiCursor)]);
+        page = 0;
+        wordCursor = 0;
+        note.clear();
+        find();
+        focus = Focus::Words;
+      }
+      break;
+    }
     case Focus::Words:
-      if (shortPress[B_BACK]) focus = Focus::Keys;
+      if (shortPress[B_BACK]) {
+        if (picked.empty()) {
+          focus = Focus::Keys;
+        } else {  // back to the kanji found
+          picked.clear();
+          page = 0;
+          find();
+          focus = Focus::Kanji;
+        }
+        break;
+      }
       if (shortPress[B_UP]) {
         if (wordCursor > 0) {
           --wordCursor;
@@ -248,7 +350,7 @@ void LookupActivity::loop() {
           --page;
           find();
           wordCursor = std::max(0, static_cast<int>(words.size()) - 1);
-        } else {
+        } else if (picked.empty()) {
           focus = Focus::Keys;
         }
       }
@@ -321,6 +423,110 @@ void LookupActivity::drawFooter(const char* back, const char* confirm, const cha
   }
 }
 
+// The parts kanji are made of, in order of strokes; the chosen ones framed; under them the kanji
+// that have all of those.
+void LookupActivity::drawParts() {
+  const int W = renderer.getScreenWidth(), H = renderer.getScreenHeight(), w = W - 2 * SIDE;
+  const int px = parts.pictureSize(), count = parts.count();
+  int y = HEADER_H + 8;
+  sumitsubo::lookup::Parts::Part at;
+  parts.part(partCursor, at);
+  const std::string where = chosen.empty() ? "Choose the parts you recognise." : std::to_string(chosen.size()) + (chosen.size() == 1 ? " part" : " parts") + " chosen";
+  renderer.drawText(TEXT_FONT, SIDE, y + 6, where.c_str());
+  const std::string strokes = std::to_string(at.strokes) + (at.strokes == 1 ? " stroke" : " strokes");
+  renderer.drawText(NOTE_FONT, SIDE + w - renderer.getTextWidth(NOTE_FONT, strokes.c_str()), y + 10, strokes.c_str());
+  y = HEADER_H + 46;
+  renderer.drawLine(SIDE, y, SIDE + w, y);
+  y += 6;
+  const int first = partTop * COLS, n = std::min(count - first, PART_ROWS * COLS);
+  std::vector<uint8_t> pics;
+  parts.pictures(first, n, pics);
+  const int each = px * px / 8;
+  for (int i = 0; i < n; ++i) {
+    const int index = first + i, cx = SIDE + (i % COLS) * PART_CELL, cy = y + (i / COLS) * PART_CELL;
+    const bool on = focus == Focus::Parts && index == partCursor;
+    const bool isChosen = std::find(chosen.begin(), chosen.end(), index) != chosen.end();
+    if (on) renderer.fillRect(cx + 1, cy + 1, PART_CELL - 2, PART_CELL - 2);
+    if (isChosen) renderer.drawRect(cx + (on ? 4 : 1), cy + (on ? 4 : 1), PART_CELL - (on ? 8 : 2), PART_CELL - (on ? 8 : 2), on ? 2 : 3, !on);
+    if (static_cast<int>(pics.size()) < (i + 1) * each) continue;
+    const uint8_t* bits = pics.data() + static_cast<size_t>(i) * static_cast<size_t>(each);
+    if (std::all_of(bits, bits + each, [](uint8_t b) { return b == 0; })) {  // no picture was made: the font's own shape
+      sumitsubo::lookup::Parts::Part p;
+      if (parts.part(index, p)) {
+        const std::string s = sumitsubo::lookup::utf8(p.shape);
+        renderer.drawText(WORD_FONT, cx + (PART_CELL - renderer.getTextWidth(WORD_FONT, s.c_str())) / 2, cy + (PART_CELL - renderer.getLineHeight(WORD_FONT)) / 2, s.c_str(), !on);
+      }
+      continue;
+    }
+    const int ox = cx + (PART_CELL - px) / 2, oy = cy + (PART_CELL - px) / 2;
+    for (int py = 0; py < px; ++py)
+      for (int qx = 0; qx < px; ++qx)
+        if (bits[(py * px + qx) / 8] & (0x80 >> (qx % 8))) renderer.drawPixel(ox + qx, oy + py, !on);
+  }
+  const int rows = (count + COLS - 1) / COLS;
+  y += PART_ROWS * PART_CELL + 4;
+  const std::string pageNote = "rows " + std::to_string(partTop + 1) + " - " + std::to_string(std::min(rows, partTop + PART_ROWS)) + " of " + std::to_string(rows);
+  renderer.drawText(TINY_FONT, SIDE + w - renderer.getTextWidth(TINY_FONT, pageNote.c_str()), y, pageNote.c_str());
+  y += 18;
+  renderer.drawLine(SIDE, y, SIDE + w, y);
+  y += 8;
+  // the kanji found
+  if (chosen.empty()) {
+    renderer.drawText(NOTE_FONT, SIDE, y + 4, "The kanji that have them are listed here.");
+  } else if (found.empty()) {
+    renderer.drawText(NOTE_FONT, SIDE, y + 4, "No kanji has all of these parts.");
+  } else {
+    const int cell = w / FOUND_COLS;
+    for (int i = 0; i < static_cast<int>(found.size()); ++i) {
+      const int kx = SIDE + (i % FOUND_COLS) * cell, ky = y + (i / FOUND_COLS) * KEY_H;
+      const bool on = focus == Focus::Kanji && i == kanjiCursor;
+      if (on) renderer.fillRect(kx + 1, ky + 1, cell - 2, KEY_H - 2);
+      const std::string k = sumitsubo::lookup::utf8(found[static_cast<size_t>(i)]);
+      renderer.drawText(KANA_FONT, kx + (cell - renderer.getTextWidth(KANA_FONT, k.c_str())) / 2, ky + (KEY_H - renderer.getLineHeight(KANA_FONT)) / 2, k.c_str(), !on);
+    }
+    const size_t per = FOUND_COLS * FOUND_ROWS;
+    std::string total = std::to_string(foundTotal) + " kanji";
+    if (foundTotal > per) total += ", page " + std::to_string(foundPage + 1) + " of " + std::to_string((foundTotal + per - 1) / per);
+    renderer.drawText(TINY_FONT, SIDE + w - renderer.getTextWidth(TINY_FONT, total.c_str()), y + FOUND_ROWS * KEY_H + 2, total.c_str());
+  }
+  renderer.drawText(TINY_FONT, SIDE, H - FOOT_H - SIDE_LINE_H - 18, "Kanji parts: KRADFILE and RADKFILE, (c) EDRDG, CC BY-SA 4.0");
+  if (focus == Focus::Kanji) drawFooter("Parts", "Its words", "Left", "Right", "rows, and further kanji");
+  else drawFooter(chosen.empty() ? "Kana" : "Undo", "Choose", "Left", "Right", "rows; hold Confirm: the kanji");
+}
+
+// The words written with the kanji picked from the parts.
+void LookupActivity::drawPickedWords() {
+  const int W = renderer.getScreenWidth(), w = W - 2 * SIDE;
+  int y = HEADER_H + 10;
+  renderer.drawText(KANA_FONT, SIDE, y + (46 - renderer.getLineHeight(KANA_FONT)) / 2, picked.c_str(), true, EpdFontFamily::BOLD);
+  renderer.drawText(TEXT_FONT, SIDE + renderer.getTextWidth(KANA_FONT, picked.c_str(), EpdFontFamily::BOLD) + 16, y + 12, "words written with it");
+  y = HEADER_H + 56;
+  renderer.drawLine(SIDE, y, SIDE + w, y);
+  y += 8;
+  if (!note.empty()) {
+    renderer.drawText(NOTE_FONT, SIDE, y + 4, renderer.truncatedText(NOTE_FONT, note.c_str(), w).c_str());
+    y += 26;
+  }
+  if (words.empty()) renderer.drawText(NOTE_FONT, SIDE, y + 4, "The dictionary lists no word written with it.");
+  const int rows = wordRows();
+  for (int i = 0; i < static_cast<int>(words.size()) && i < rows; ++i) {
+    const auto& m = words[static_cast<size_t>(i)];
+    const bool on = i == wordCursor;
+    const int ry = y + i * WORD_H;
+    if (on) renderer.fillRect(SIDE - 8, ry, w + 16, WORD_H - 2);
+    const int fw = std::min(w * 3 / 5, renderer.getTextWidth(WORD_FONT, m.form.c_str(), EpdFontFamily::BOLD));
+    renderer.drawText(WORD_FONT, SIDE, ry + (WORD_H - 2 - renderer.getLineHeight(WORD_FONT)) / 2,
+                      renderer.truncatedText(WORD_FONT, m.form.c_str(), w * 3 / 5, EpdFontFamily::BOLD).c_str(), !on, EpdFontFamily::BOLD);
+    renderer.drawText(READ_FONT, SIDE + fw + 18, ry + (WORD_H - 2 - renderer.getLineHeight(READ_FONT)) / 2,
+                      renderer.truncatedText(READ_FONT, m.reading.c_str(), w - fw - 18).c_str(), !on);
+  }
+  if (more || page > 0) {
+    const std::string where = "page " + std::to_string(page + 1) + (more ? ", more below" : "");
+    renderer.drawText(TINY_FONT, SIDE + w - renderer.getTextWidth(TINY_FONT, where.c_str()), HEADER_H + 40, where.c_str());
+  }
+  drawFooter("Kanji", "Open", "", "Open", "move through the words");
+}
+
 void LookupActivity::render(RenderLock&&) {
   renderer.clearScreen();
   const int W = renderer.getScreenWidth(), H = renderer.getScreenHeight(), w = W - 2 * SIDE;
@@ -343,6 +549,17 @@ void LookupActivity::render(RenderLock&&) {
       y += rowH;
     }
     drawFooter("Back", "Choose", "", "", "move");
+    renderer.displayBuffer();
+    return;
+  }
+
+  if (focus == Focus::Parts || focus == Focus::Kanji) {
+    drawParts();
+    renderer.displayBuffer();
+    return;
+  }
+  if (!picked.empty()) {
+    drawPickedWords();
     renderer.displayBuffer();
     return;
   }
@@ -412,6 +629,6 @@ void LookupActivity::render(RenderLock&&) {
   }
 
   if (focus == Focus::Words) drawFooter("Keys", "Open", "", "Open", "move through the words");
-  else drawFooter(query.empty() ? "Home" : "Delete", keyRow == ROWS - 1 ? "Press" : "Type", "Left", "Right", "rows of keys, then the words below");
+  else drawFooter(query.empty() ? "Home" : "Delete", keyRow == ROWS - 1 ? "Press" : "Type", "Left", "Right", "rows of keys, then the words");
   renderer.displayBuffer();
 }

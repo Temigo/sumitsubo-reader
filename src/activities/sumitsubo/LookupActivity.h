@@ -20,7 +20,7 @@ class LookupActivity final : public Activity {
   void render(RenderLock&&) override;
 
  private:
-  enum class Focus { Keys, Words, Lists };
+  enum class Focus { Keys, Words, Lists, Parts, Kanji };
   SdStore store;
   Focus focus = Focus::Keys;
   std::string query;                             // the kana typed so far
@@ -31,6 +31,14 @@ class LookupActivity final : public Activity {
   std::vector<std::string> lists;
   std::string list;                              // where a saved word goes
   std::string note;                              // one line under the typed kana, until the next key
+  // Finding a kanji by its parts: the parts chosen, the kanji that have them all, and the one picked,
+  // whose words are then listed in place of the matches for kana.
+  sumitsubo::lookup::Parts parts;
+  std::vector<int> chosen;
+  std::vector<uint32_t> found;
+  size_t foundTotal = 0, foundPage = 0;
+  int partCursor = 0, partTop = 0, kanjiCursor = 0;
+  std::string picked;
   unsigned long pressedAt[6] = {};
   bool longFired[6] = {};
 
@@ -39,6 +47,9 @@ class LookupActivity final : public Activity {
   void open(const sumitsubo::lookup::Match& m);
   void pickList(const std::string& name);
   void newList();
+  void findKanji();
+  void drawParts();
+  void drawPickedWords();
   int wordRows() const;
   void drawHeader() const;
   void drawFooter(const char* back, const char* confirm, const char* left, const char* right, const char* side) const;

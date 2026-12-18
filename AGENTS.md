@@ -1154,6 +1154,10 @@ Rules that follow from this:
 - `src/activities/sumitsubo/LookupActivity`: kana keys, the matching words, the list picker. The
   search is `lib/Sumitsubo/Lookup` over `/sumitsubo/lookup/readings.tsv`, which the desktop writes
   once per dictionary version (sorted by reading; searched by halving, never loaded).
+- Kanji by parts: `lookup::Parts` over `parts.bin` (KRADFILE/RADKFILE, CC BY-SA 4.0, written by the
+  desktop; the EDRDG acknowledgement line on that screen is a licence condition, keep it). Parts
+  are pictures in the file because the reader's fonts lack some shapes. `kanji.tsv` gives the
+  words of a kanji (`lookup::wordsWith`). Lists are intersected in blocks, never loaded whole.
 - An entry opens in Matcha's `DictionaryDefinitionActivity`, through `japanese_nested::lookup`.
   Saving is Matcha's sentence mining with the word list as the "book" and the word as its own
   sentence; the desktop turns each list into a source (`read_saved`).

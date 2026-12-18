@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <iterator>
 
 #include "Deck.h"
 
@@ -73,11 +74,13 @@ std::string stepped(const std::string& text, const char* const (&cycles)[N]) {
 }
 }  // namespace
 
-bool search(Store& store, const std::string& prefix, const size_t skip, const size_t max, std::vector<Match>& out, bool& more) {
+namespace {
+// Lines of a file sorted by its first column whose first column starts with `prefix`.
+bool searchIn(Store& store, const char* path, const std::string& prefix, const size_t skip, const size_t max, std::vector<Match>& out, bool& more) {
   out.clear();
   more = false;
-  const uint32_t size = store.size(READINGS_FILE);
-  const int file = store.openFile(READINGS_FILE, false);
+  const uint32_t size = store.size(path);
+  const int file = store.openFile(path, false);
   if (file < 0 || size == 0) {
     if (file >= 0) store.closeFile(file);
     return false;
@@ -109,6 +112,116 @@ bool search(Store& store, const std::string& prefix, const size_t skip, const si
   }
   store.closeFile(file);
   return true;
+}
+uint32_t u32at(const uint8_t* p) { return p[0] | static_cast<uint32_t>(p[1]) << 8 | static_cast<uint32_t>(p[2]) << 16 | static_cast<uint32_t>(p[3]) << 24; }
+}  // namespace
+
+bool search(Store& store, const std::string& prefix, const size_t skip, const size_t max, std::vector<Match>& out, bool& more) {
+  return searchIn(store, READINGS_FILE, prefix, skip, max, out, more);
+}
+
+bool wordsWith(Store& store, const std::string& kanji, const size_t skip, const size_t max, std::vector<Match>& out, bool& more) {
+  if (!searchIn(store, KANJI_FILE, kanji, skip, max, out, more)) return false;
+  for (auto& m : out) {  // the rest of the line is "form<TAB>reading"
+    const size_t tab = m.form.find('\t');
+    m.reading = tab == std::string::npos ? std::string() : m.form.substr(tab + 1);
+    if (tab != std::string::npos) m.form.resize(tab);
+  }
+  return true;
+}
+
+std::string utf8(const uint32_t cp) {
+  std::string s;
+  if (cp < 0x80) {
+    s += static_cast<char>(cp);
+  } else if (cp < 0x800) {
+    s += static_cast<char>(0xC0 | (cp >> 6));
+    s += static_cast<char>(0x80 | (cp & 0x3F));
+  } else if (cp < 0x10000) {
+    s += static_cast<char>(0xE0 | (cp >> 12));
+    s += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+    s += static_cast<char>(0x80 | (cp & 0x3F));
+  } else {
+    s += static_cast<char>(0xF0 | (cp >> 18));
+    s += static_cast<char>(0x80 | ((cp >> 12) & 0x3F));
+    s += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+    s += static_cast<char>(0x80 | (cp & 0x3F));
+  }
+  return s;
+}
+
+// ---- kanji by their parts ------------------------------------------------------------------------------
+bool Parts::open(Store& store) {
+  store_ = &store;
+  count_ = kanji_ = px_ = 0;
+  std::string head;
+  if (!store.readAt(PARTS_FILE, 0, 12, head) || head.compare(0, 4, "SPT1") != 0) return false;
+  const auto* p = reinterpret_cast<const uint8_t*>(head.data());
+  const int parts = p[4] | p[5] << 8, kanji = p[6] | p[7] << 8, px = p[8] | p[9] << 8;
+  if (parts <= 0 || kanji <= 0 || px <= 0 || px > 64 || px % 8) return false;
+  count_ = parts;
+  kanji_ = kanji;
+  px_ = px;
+  if (store.size(PARTS_FILE) < listsAt()) count_ = 0;
+  return count_ > 0;
+}
+
+bool Parts::part(const int index, Part& p) const {
+  std::string rec;
+  if (!ready() || index < 0 || index >= count_ || !store_->readAt(PARTS_FILE, partsAt() + 12u * static_cast<uint32_t>(index), 12, rec)) return false;
+  const auto* b = reinterpret_cast<const uint8_t*>(rec.data());
+  p.shape = u32at(b);
+  p.strokes = b[4];
+  p.pictured = b[5] & 1;
+  p.kanji = static_cast<uint16_t>(b[6] | b[7] << 8);
+  return true;
+}
+
+bool Parts::pictures(const int first, const int n, std::vector<uint8_t>& out) const {
+  out.clear();
+  if (!ready() || first < 0 || n <= 0 || first + n > count_) return false;
+  const size_t each = static_cast<size_t>(px_ * px_ / 8);
+  out.resize(each * static_cast<size_t>(n));
+  const int file = store_->openFile(PARTS_FILE, false);
+  if (file < 0) return false;
+  const bool ok = store_->readFile(file, picturesAt() + static_cast<uint32_t>(first) * static_cast<uint32_t>(each), out.data(), out.size()) == out.size();
+  store_->closeFile(file);
+  return ok;
+}
+
+bool Parts::list(const int file, const int index, std::vector<uint16_t>& out) const {
+  uint8_t rec[12];
+  out.clear();
+  if (index < 0 || index >= count_ || store_->readFile(file, partsAt() + 12u * static_cast<uint32_t>(index), rec, 12) != 12) return false;
+  const size_t n = static_cast<size_t>(rec[6] | rec[7] << 8);
+  out.resize(n);  // at most a few thousand
+  return n == 0 || store_->readFile(file, listsAt() + u32at(rec + 8), out.data(), n * 2) == n * 2;
+}
+
+bool Parts::kanjiWith(const std::vector<int>& chosen, const size_t skip, const size_t max, std::vector<uint32_t>& out, size_t& total) const {
+  out.clear();
+  total = 0;
+  if (!ready() || chosen.empty()) return false;
+  const int file = store_->openFile(PARTS_FILE, false);
+  if (file < 0) return false;
+  std::vector<uint16_t> have, next;
+  bool ok = list(file, chosen[0], have);
+  for (size_t i = 1; ok && i < chosen.size() && !have.empty(); ++i) {
+    ok = list(file, chosen[i], next);
+    std::vector<uint16_t> both;
+    std::set_intersection(have.begin(), have.end(), next.begin(), next.end(), std::back_inserter(both));
+    have.swap(both);
+  }
+  if (ok) {
+    total = have.size();
+    for (size_t i = skip; i < have.size() && out.size() < max; ++i) {
+      uint8_t cp[4];
+      if (store_->readFile(file, 12 + 4u * have[i], cp, 4) != 4) break;
+      out.push_back(u32at(cp));
+    }
+  }
+  store_->closeFile(file);
+  return ok;
 }
 
 std::string voiced(const std::string& kana) { return stepped(kana, VOICED); }

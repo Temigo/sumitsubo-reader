@@ -236,6 +236,47 @@ int main(int argc, char** argv) {
       CHECK(search(store, "ん", 0, 500, got, more) && !got.empty());                                       // and its last
       CHECK(search(store, "んんんん", 0, 5, got, more) && got.empty() && !more);
       CHECK(search(store, "けんしゅつきのこうせいをじどうか", 0, 5, got, more) && got.empty());
+      // from a kanji to the words written with it, the commonest first
+      CHECK(wordsWith(store, "較", 0, 8, got, more) && !got.empty());
+      bool compare = false;
+      for (const auto& m : got) {
+        CHECK(m.form.find("較") != std::string::npos && !m.reading.empty() && m.reading.find('\t') == std::string::npos);
+        compare |= m.form == "比較" && m.reading == "ひかく";
+      }
+      CHECK(compare && wordsWith(store, "〓", 0, 8, got, more) && got.empty());
+      CHECK(utf8(0x8F03) == "較" && utf8(0x41) == "A" && utf8(0x201A2).size() == 4);
+      // a kanji by its parts: 較 is 車 + 父 + 亠
+      Parts parts;
+      if (!parts.open(store)) {
+        std::printf("no kanji parts on this card: those checks were skipped\n");
+      } else {
+        CHECK(parts.count() > 200 && parts.pictureSize() == 32);
+        int car = -1, father = -1, lid = -1, strokesBefore = 0;
+        for (int i = 0; i < parts.count(); ++i) {
+          Parts::Part p;
+          CHECK(parts.part(i, p) && p.strokes >= strokesBefore && p.kanji > 0);   // in order of strokes
+          strokesBefore = p.strokes;
+          if (p.shape == 0x8ECA) car = i;
+          if (p.shape == 0x7236) father = i;
+          if (p.shape == 0x4EA0) lid = i;
+        }
+        CHECK(car >= 0 && father >= 0 && lid >= 0);
+        std::vector<uint32_t> kanji;
+        size_t total = 0, wide = 0;
+        CHECK(parts.kanjiWith({car}, 0, 400, kanji, wide) && wide > 20 && kanji.size() == wide);
+        CHECK(std::find(kanji.begin(), kanji.end(), 0x8F03u) != kanji.end() && std::find(kanji.begin(), kanji.end(), 0x8ECAu) != kanji.end());   // 較, and 車 itself
+        CHECK(parts.kanjiWith({car, father, lid}, 0, 10, kanji, total) && total >= 1 && total < wide);
+        CHECK(std::find(kanji.begin(), kanji.end(), 0x8F03u) != kanji.end());
+        std::vector<uint32_t> tail;
+        CHECK(parts.kanjiWith({car}, 5, 3, tail, total) && total == wide && tail.size() == 3);
+        CHECK(parts.kanjiWith({car}, 0, 400, kanji, total) && tail[0] == kanji[5] && tail[2] == kanji[7]);
+        std::vector<uint8_t> pics;
+        CHECK(parts.pictures(car, 2, pics) && pics.size() == 2 * 128);
+        int ink = 0;
+        for (size_t i = 0; i < 128; ++i) ink += __builtin_popcount(pics[i]);
+        CHECK(ink > 60 && ink < 600 && !parts.pictures(parts.count() - 1, 2, pics));
+        std::printf("parts: %d of them; %zu kanji have 車\n", parts.count(), wide);
+      }
       remember(store, Match{"けんしゅつ", "検出"});
       remember(store, Match{"こうせい", "較正"});
       remember(store, Match{"けんしゅつ", "検出"});

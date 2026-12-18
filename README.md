@@ -148,5 +148,8 @@ If you want the reader without Study, use Matcha Reader itself.
 
 MIT, like Matcha Reader and CrossPoint: see [LICENSE](LICENSE). The ink pot drawing has its own
 note in [assets/images/LICENSE](assets/images/LICENSE). Dictionary data, fonts and icons are
-credited in Matcha's documents and keep their own licences. Scheduling follows
+credited in Matcha's documents and keep their own licences. Finding a kanji by its parts uses
+KRADFILE and RADKFILE, © the [Electronic Dictionary Research and Development Group](https://www.edrdg.org/),
+under its [licence](https://www.edrdg.org/edrdg/licence.html) (CC BY-SA 4.0); the desktop program
+puts them on the card, they are not part of the firmware. Scheduling follows
 [FSRS](https://github.com/open-spaced-repetition/fsrs4anki).

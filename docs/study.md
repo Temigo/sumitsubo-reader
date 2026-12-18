@@ -155,6 +155,24 @@ cards. A card made this way has no sentence: the word stands alone.
 
 With nothing typed, the words you opened last are listed.
 
+### A kanji you cannot read
+
+<img src="images/sumitsubo/parts.png" width="230" alt="Parts: the parts chosen and the kanji that have them">
+
+**Parts**, on the last row of keys, finds a kanji from what you can see in it. Choose the parts
+you recognise, fewest strokes first in the grid; the kanji that have all of them are listed
+underneath, common ones first. Pick the kanji and the words written with it are listed, the kanji
+itself first when it is a word. Open and save as above.
+
+| | |
+|---|---|
+| The parts | **Left / Right** and **Side Up / Down**: move. **Confirm**: choose, or let go. **Back**: undo the last one; with none chosen, the kana keys |
+| The kanji found | **Side Down** from the last row of parts, or **hold Confirm**, goes into them. **Confirm**: its words. **Back**: the parts |
+| Its words | **Confirm** or **Right**: open. **Back**: the kanji found |
+
+A part is a shape, not always the dictionary's radical: 化 has ⺅ and 匕. The 6,355 kanji of the
+JIS X 0208 standard are covered.
+
 ## Syncing
 
 On the computer, with the card in a card reader:
@@ -204,7 +222,9 @@ Transfer, with `sumitsubo sync http://127.0.0.1:8080`.
 ## If something is wrong
 
 - **The Dictionary says there is no word index.** It is written by the desktop program (0.11.0 or
-  later) at the next sync: about 8 MB, once.
+  later) at the next sync: about 15 MB, once.
+- **Parts says there are no kanji parts on the card.** On the desktop (0.12.0 or later) run
+  `sumitsubo setup` once more, then sync.
 - **"No deck on the card."** Run `sumitsubo card-setup` or `sumitsubo sync` with the card in the computer.
 - **"This deck is from an older desktop program."** Update the desktop program (0.10.0 or later), then sync again.
 - **"Reading your deck..." stays for a while.** After a sync the device prepares its own record of
