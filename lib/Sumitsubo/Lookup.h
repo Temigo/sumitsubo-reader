@@ -35,9 +35,9 @@ bool wordsWith(Store& store, const std::string& kanji, size_t skip, size_t max, 
 // grade: the school year it is taught in, 8 = secondary school, 9 and 10 = for names, 0 = none.
 struct KanjiInfo {
   std::string ons, kuns, meaning;
-  int level = 0, grade = 0;
+  int level = 0, grade = 0, strokes = 0;
 };
-constexpr const char* KANJI_INFO_FILE = "/sumitsubo/lookup/kanjiinfo.tsv";  // "kanji<TAB>on<TAB>kun<TAB>meanings<TAB>level<TAB>grade"
+constexpr const char* KANJI_INFO_FILE = "/sumitsubo/lookup/kanjiinfo.tsv";  // "kanji<TAB>on<TAB>kun<TAB>meanings<TAB>level<TAB>grade<TAB>strokes"
 bool kanjiInfo(Store& store, const std::string& kanji, KanjiInfo& out);
 
 std::string utf8(uint32_t codepoint);

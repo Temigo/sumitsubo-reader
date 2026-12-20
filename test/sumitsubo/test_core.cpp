@@ -251,7 +251,7 @@ int main(int argc, char** argv) {
         std::printf("no kanji details on this card: those checks were skipped\n");
       } else {
         CHECK(kanjiInfo(store, "較", info) && info.ons == "カク コウ" && info.kuns == "くら.べる" && info.meaning.find("compare") != std::string::npos);
-        CHECK(info.level == 1 && info.grade == 8);
+        CHECK(info.level == 1 && info.grade == 8 && (info.strokes == 13 || info.strokes == 0));   // 0: a card written before 0.15.0
         CHECK(kanjiInfo(store, "同", info) && info.level == 4 && info.grade == 2);
         CHECK(!kanjiInfo(store, "〓", info) && info.ons.empty() && !kanjiInfo(store, "あ", info));
       }

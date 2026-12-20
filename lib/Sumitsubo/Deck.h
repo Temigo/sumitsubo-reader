@@ -46,6 +46,10 @@ struct Member {  // on a contrast card
 struct Card {
   Kind kind = Kind::Unknown;
   std::string id, head, reading, gloss, extra;
+  // What the dictionary says about the head (decks from desktop 0.15.0; empty before).
+  std::string wordClass, kinds;      // word, collocation, listening: "godan verb, transitive"; "four-character word"
+  std::string ons, kuns;             // kanji: every reading it has, as KANJIDIC writes them (ドウ; おな.じ)
+  int strokes = 0;                   // kanji
   std::vector<Sentence> sentences;  // word, collocation
   std::vector<Word> words;          // kanji
   std::vector<Member> members;      // contrast

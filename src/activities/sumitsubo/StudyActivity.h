@@ -70,6 +70,8 @@ class StudyActivity final : public Activity {
   bool entryCut = false;
   void drawToday() const;
   void drawCard(bool back) const;
+  int drawHeadline(int y, int w) const;
+  int drawReadings(int y, int w) const;
   void drawWordLike(bool back, int top, int bottom) const;
   void drawKanji(bool back, int top, int bottom) const;
   bool drawKanjiAnswer(int y, int bottom, int maxLines) const;

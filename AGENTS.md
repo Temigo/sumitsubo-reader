@@ -1154,6 +1154,11 @@ Rules that follow from this:
 - `src/activities/sumitsubo/LookupActivity`: kana keys, the matching words, the list picker. The
   search is `lib/Sumitsubo/Lookup` over `/sumitsubo/lookup/readings.tsv`, which the desktop writes
   once per dictionary version (sorted by reading; searched by halving, never loaded).
+- Word Lookup (Matcha's `EpubReaderWordLookupActivity`) has three changes of ours, each marked
+  "Sumitsubo:" in the file: a new press restarts the wait for the page scan (it ran on from the
+  first press of a burst, so quick column presses were abandoned early); a move made from a
+  provisional cursor carries its own direction; and a cursor left provisional by an abandoned move
+  becomes its word once the scan gets there. Worth offering upstream.
 - Touch: these screens are hand-drawn for six buttons, and `Touch.h` (`TapZones`) lets them say
   where they can be tapped while they draw: a footer label is its button, a row or key is itself.
   The loop turns a tap into the same `shortPress`/`longPress` the buttons give, so there is one

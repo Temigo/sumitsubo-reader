@@ -592,6 +592,7 @@ void LookupActivity::drawPickedWords() {
     const std::string grade = info.grade >= 1 && info.grade <= 6 ? "school year " + std::to_string(info.grade)
                               : info.grade == 8 ? "secondary school" : info.grade >= 9 ? "for names" : "";
     if (!grade.empty()) about += (about.empty() ? "" : ", ") + grade;
+    if (info.strokes > 0) about += (about.empty() ? "" : ", ") + std::to_string(info.strokes) + (info.strokes == 1 ? " stroke" : " strokes");
     renderer.drawText(TINY_FONT, tx, ly + 2, about.c_str());
   } else {
     renderer.drawText(NOTE_FONT, tx, y + 12, "No kanji details on the card yet: sync once more.");

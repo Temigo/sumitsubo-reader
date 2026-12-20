@@ -84,6 +84,16 @@ bool parseCard(const std::string& line, Card& out) {
   out.reading = col[8];
   out.gloss = col[10];
   out.extra = col[11];
+  const auto about = col.size() > 13 && !col[13].empty() ? split(col[13], '\x1f') : std::vector<std::string>{};
+  auto part = [&](const size_t i) { return i < about.size() ? about[i] : std::string(); };
+  if (out.kind == Kind::Kanji) {
+    out.ons = part(0);
+    out.kuns = part(1);
+    out.strokes = std::atoi(part(2).c_str());
+  } else {
+    out.wordClass = part(0);
+    out.kinds = part(1);
+  }
   const auto items = col[9].empty() ? std::vector<std::string>{} : split(col[9], '\x1f');
   switch (out.kind) {
     case Kind::Word:

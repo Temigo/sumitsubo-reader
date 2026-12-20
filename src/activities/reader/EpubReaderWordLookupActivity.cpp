@@ -446,7 +446,13 @@ void EpubReaderWordLookupActivity::moveSelection(const int delta) {
     if (target == SIZE_MAX) target = onward != SIZE_MAX ? onward : wrapped;
     if (target == SIZE_MAX || target == provisionalGlyph) return;
     provisionalGlyph = target;
+    // Sumitsubo: a whole new move, direction included. Only the kind and the target were set, so
+    // the walk past a column with nothing selectable went the way of whatever move came before:
+    // after a jump to the right, reading on downwards could carry the cursor back to the right.
+    pending = PendingMove{};
+    pendingWaitSinceMs = 0;
     pending.kind = PendingMove::Kind::Column;
+    pending.delta = delta > 0 ? 1 : -1;
     pending.targetColumn = scan.allGlyphs[target].column;
     pending.anchorRow = scan.allGlyphs[target].row;
     scan.aimAtGlyph(target);
@@ -458,6 +464,7 @@ void EpubReaderWordLookupActivity::moveSelection(const int delta) {
   if (!stepCursor(delta, target)) {
     // Keep counting presses while the walk catches up, so holding the button past the frontier
     // lands where the user aimed instead of one word short of it.
+    pendingWaitSinceMs = 0;  // Sumitsubo: each press waits its own time (see jumpColumn)
     if (pending.kind == PendingMove::Kind::Word && (pending.delta > 0) == (delta > 0)) {
       pending.delta += delta;
     } else {
@@ -497,6 +504,10 @@ void EpubReaderWordLookupActivity::jumpColumn(const int direction) {
   }
 
   pending = PendingMove{};
+  // Sumitsubo: a new press is a new wait. The clock used to run on from the first press of a
+  // burst, so pressing through several columns faster than the page is segmented had the last
+  // move abandoned 2.5 s after the FIRST press, however recent it was itself.
+  pendingWaitSinceMs = 0;
   pending.kind = PendingMove::Kind::Column;
   pending.delta = direction;
   pending.targetColumn = static_cast<uint16_t>(target);
@@ -2359,6 +2370,24 @@ void EpubReaderWordLookupActivity::loop() {
   }
 
   if (mode == Mode::Select) resolvePendingMove();
+  // Sumitsubo: a move that was given up on leaves the cursor as a single cell where the reader
+  // aimed. It used to stay that way: a cell, not a word, until Confirm. Have the walk go there,
+  // and turn the cell into its word as soon as that is known.
+  if (mode == Mode::Select && pending.kind == PendingMove::Kind::None && provisionalGlyph < scan.onPageGlyphCount()) {
+    const int word = scan.wordAtOrAfter(provisionalGlyph);
+    if (word >= 0) {
+      cursorIndex = word;
+      provisionalGlyph = SIZE_MAX;
+      refreshCursorBoxes();
+      requestUpdate();
+    } else if (!scan.isDone()) {
+      scan.aimAtGlyph(provisionalGlyph);
+    } else {
+      provisionalGlyph = SIZE_MAX;  // nothing to look up there after all: back to the last word
+      refreshCursorBoxes();
+      requestUpdate();
+    }
+  }
 }
 
 // The neighbouring entry page: the next source in the paged view, the next word otherwise.

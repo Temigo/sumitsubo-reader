@@ -136,7 +136,7 @@ bool kanjiInfo(Store& store, const std::string& kanji, KanjiInfo& out) {
   std::vector<Match> found;
   bool more = false;
   if (!searchIn(store, KANJI_INFO_FILE, kanji, 0, 1, found, more) || found.empty() || found[0].reading != kanji) return false;
-  std::string field[5];
+  std::string field[6];
   size_t at = 0;
   const std::string& rest = found[0].form;
   for (auto& f : field) {
@@ -150,6 +150,7 @@ bool kanjiInfo(Store& store, const std::string& kanji, KanjiInfo& out) {
   out.meaning = field[2];
   out.level = std::atoi(field[3].c_str());
   out.grade = std::atoi(field[4].c_str());
+  out.strokes = std::atoi(field[5].c_str());
   return true;
 }
 

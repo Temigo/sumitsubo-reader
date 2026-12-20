@@ -92,6 +92,13 @@ Down here), so the rest is touch:
 
 ## The cards
 
+The answer shows the word large, with its reading smaller beside it; a word written in kana has no
+reading beside it, since that would only repeat it. Under it stand its class (noun, godan verb...)
+and, in a frame, whether it is a four-character word, a proverb or an idiom. A kanji card lists
+every reading of the kanji, on then kun, with the one the card asks for in bold and framed, and
+its number of strokes. (Class, kinds, readings and strokes need a deck from desktop 0.15.0 or
+later, after `sumitsubo setup` has been run once more there.)
+
 <p align="center">
   <img src="images/sumitsubo/card-word-front.png" width="230" alt="Word card, front">
   <img src="images/sumitsubo/card-word-answer.png" width="230" alt="Word card, answer">

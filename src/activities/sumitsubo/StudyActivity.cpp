@@ -38,6 +38,40 @@ constexpr int OPTIONS_N = 6;
 constexpr int MARK_OPTION = 5;  // the one option that is not on or off
 
 size_t utf8Len(const unsigned char c) { return c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4; }
+
+uint32_t codepointAt(const std::string& s, const size_t i, size_t& n) {
+  const auto c = static_cast<unsigned char>(s[i]);
+  n = std::min(utf8Len(c), s.size() - i);
+  uint32_t cp = n == 1 ? c : n == 2 ? (c & 0x1F) : n == 3 ? (c & 0x0F) : (c & 0x07);
+  for (size_t k = 1; k < n; ++k) cp = (cp << 6) | (static_cast<unsigned char>(s[i + k]) & 0x3F);
+  return cp;
+}
+
+// Written in kana alone (コンピュータ, ゆっくり): its reading would only say it again.
+bool kanaOnly(const std::string& s) {
+  if (s.empty()) return false;
+  for (size_t i = 0, n = 0; i < s.size(); i += n) {
+    const uint32_t cp = codepointAt(s, i, n);
+    if (!((cp >= 0x3040 && cp <= 0x30FF) || cp == 0x3000 || cp == ' ')) return false;
+  }
+  return true;
+}
+
+// A kanji's reading as KANJIDIC writes it (ドウ, おな.じ, -ど.り) in the plain hiragana a card's
+// reading is in: katakana to hiragana, and only what the kanji itself is read as, before the dot.
+std::string plainReading(const std::string& s) {
+  std::string out;
+  for (size_t i = 0, n = 0; i < s.size(); i += n) {
+    uint32_t cp = codepointAt(s, i, n);
+    if (cp == '.') break;
+    if (cp == '-') continue;
+    if (cp >= 0x30A1 && cp <= 0x30F6) cp -= 0x60;
+    out += static_cast<char>(0xE0 | (cp >> 12));
+    out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+    out += static_cast<char>(0x80 | (cp & 0x3F));
+  }
+  return out;
+}
 bool closesLine(const std::string& ch) {   // never starts a line
   static const char* const marks[] = {"、", "。", "」", "』", "）", "，", "．", "？", "！", ",", ".", ")"};
   for (const auto* m : marks)
@@ -627,8 +661,7 @@ void StudyActivity::render(RenderLock&&) {
         break;
       }
       int y = HEADER_H + 20;
-      renderer.drawText(WORD_FONT, SIDE, y, (card.head + "  " + card.reading).c_str());
-      y += renderer.getLineHeight(WORD_FONT) + 12;
+      y = drawHeadline(y, w) + 6;
       drawSenses(card.gloss, SIDE, y, w, renderer.getScreenHeight() - FOOT_H - 10, entryCut, entryFrom, &entryShown);
       drawFooter("Back", "Back", entryFrom > 0 ? "First" : "", entryCut ? "More" : "", nullptr);
       break;
@@ -807,6 +840,70 @@ void StudyActivity::drawCard(const bool back) const {
   }
 }
 
+// The word, large, with its reading smaller beside it (none for a word written in kana), and under
+// it what kind of word it is. Returns where the meaning starts.
+int StudyActivity::drawHeadline(int y, const int w) const {
+  const std::string head = renderer.truncatedText(WORD_FONT, card.head.c_str(), w, EpdFontFamily::BOLD);
+  renderer.drawText(WORD_FONT, SIDE, y, head.c_str(), true, EpdFontFamily::BOLD);
+  const int hw = renderer.getTextWidth(WORD_FONT, head.c_str(), EpdFontFamily::BOLD);
+  if (!kanaOnly(card.head) && card.reading != card.head && !card.reading.empty() && hw + 18 < w) {
+    renderer.drawText(BODY_FONT, SIDE + hw + 18, y + renderer.getLineHeight(WORD_FONT) - renderer.getLineHeight(BODY_FONT) - 2,
+                      renderer.truncatedText(BODY_FONT, card.reading.c_str(), w - hw - 18).c_str());
+  }
+  y += renderer.getLineHeight(WORD_FONT) + 4;
+  if (!card.wordClass.empty() || !card.kinds.empty()) {
+    int x = SIDE;
+    const int lh = renderer.getLineHeight(RUBY_FONT);
+    if (!card.kinds.empty()) {  // a four-character word, a proverb, an idiom: in a frame
+      const int kw = renderer.getTextWidth(RUBY_FONT, card.kinds.c_str());
+      renderer.drawRect(x, y, kw + 14, lh + 6);
+      renderer.drawText(RUBY_FONT, x + 7, y + 3, card.kinds.c_str());
+      x += kw + 14 + 12;
+    }
+    renderer.drawText(RUBY_FONT, x, y + 3, renderer.truncatedText(RUBY_FONT, card.wordClass.c_str(), SIDE + w - x).c_str());
+    y += lh + 12;
+  } else {
+    y += 6;
+  }
+  return y;
+}
+
+// Every reading the kanji has, on then kun, the one this card asks for in bold and framed.
+int StudyActivity::drawReadings(int y, const int w) const {
+  if (card.ons.empty() && card.kuns.empty()) return y;
+  const int lh = renderer.getLineHeight(TEXT_FONT), labelH = renderer.getLineHeight(RUBY_FONT);
+  int x = SIDE, lines = 1;
+  bool marked = false;
+  for (const auto& group : {std::make_pair("on", &card.ons), std::make_pair("kun", &card.kuns)}) {
+    if (group.second->empty()) continue;
+    const int lw = renderer.getTextWidth(RUBY_FONT, group.first) + 8;
+    if (x > SIDE && x + lw + 40 > SIDE + w) x = SIDE, y += lh + 6, ++lines;
+    if (lines > 3) break;
+    renderer.drawText(RUBY_FONT, x, y + lh - labelH - 2, group.first);
+    x += lw;
+    for (size_t at = 0; at < group.second->size();) {
+      size_t end = group.second->find(' ', at);
+      if (end == std::string::npos) end = group.second->size();
+      const std::string one = group.second->substr(at, end - at);
+      at = end + 1;
+      if (one.empty()) continue;
+      const bool tested = !marked && plainReading(one) == card.reading;
+      const auto style = tested ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
+      const int rw = renderer.getTextWidth(TEXT_FONT, one.c_str(), style);
+      if (x + rw > SIDE + w) x = SIDE, y += lh + 6, ++lines;
+      if (lines > 3) break;
+      if (tested) {
+        renderer.drawRect(x - 5, y - 2, rw + 10, lh + 4, 2, true);
+        marked = true;
+      }
+      renderer.drawText(TEXT_FONT, x, y, one.c_str(), true, style);
+      x += rw + 16;
+    }
+    x += 10;
+  }
+  return y + lh + 10;
+}
+
 void StudyActivity::drawWordLike(const bool back, const int top, const int bottom) const {
   const int w = renderer.getScreenWidth() - 2 * SIDE;
   const bool colloc = card.kind == Kind::Colloc;
@@ -838,10 +935,7 @@ void StudyActivity::drawWordLike(const bool back, const int top, const int botto
   for (int x = SIDE; x < SIDE + w; x += 8) renderer.drawLine(x, answerTop, x + 4, answerTop);
   if (!back) return;
   y = answerTop + 16;
-  renderer.drawText(WORD_FONT, SIDE, y, card.reading.c_str(), true, EpdFontFamily::BOLD);
-  const int rw = renderer.getTextWidth(WORD_FONT, card.reading.c_str(), EpdFontFamily::BOLD);
-  renderer.drawText(BODY_FONT, SIDE + rw + 18, y + 3, card.head.c_str());
-  y += renderer.getLineHeight(WORD_FONT) + 10;
+  y = drawHeadline(y, w);
   bool cut = false;
   drawSenses(card.gloss, SIDE, y, w, bottom - 24, cut);
   if (cut) {
@@ -941,7 +1035,13 @@ bool StudyActivity::drawKanjiAnswer(int y, const int bottom, const int maxLines)
   renderer.drawText(WORD_FONT, SIDE, y, card.head.c_str(), true, EpdFontFamily::BOLD);
   const int hw = renderer.getTextWidth(WORD_FONT, card.head.c_str(), EpdFontFamily::BOLD);
   renderer.drawText(WORD_FONT, SIDE + hw + 14, y, card.reading.c_str(), true, EpdFontFamily::BOLD);
-  y += renderer.getLineHeight(WORD_FONT) + 2;
+  if (card.strokes > 0) {
+    const std::string strokes = std::to_string(card.strokes) + (card.strokes == 1 ? " stroke" : " strokes");
+    renderer.drawText(RUBY_FONT, SIDE + w - renderer.getTextWidth(RUBY_FONT, strokes.c_str()), y + renderer.getLineHeight(WORD_FONT) - renderer.getLineHeight(RUBY_FONT) - 4,
+                      strokes.c_str());
+  }
+  y += renderer.getLineHeight(WORD_FONT) + 4;
+  y = drawReadings(y, w);
   y = meaning(card.gloss, SIDE, y, w) + 8;
   bool first = true;
   const int headH = renderer.getLineHeight(BODY_FONT);
