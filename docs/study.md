@@ -57,12 +57,15 @@ Leave at any time. What you did is saved after every answer.
 
 | Screen | Buttons |
 | --- | --- |
-| Today | **Confirm** or **Right**: start. **Left**: Sources. Hold **Confirm**: Options. **Back**: Home |
+| Today | **Confirm** or **Right**: start. **Left**: Sources. **Side Down**: the phrases to say. Hold **Confirm**: Options. **Back**: Home |
 | Card, front | **Confirm**, **Left** or **Right**: show the answer. **Side Up / Down**: another sentence. On a "say it" card **Left** first gives a hint: the kana the answer starts with |
 | Card, answer | **Right**: Good. **Left**: Again. **Side Up**: Easy. **Side Down**: Hard. **Confirm**: all senses, when the definition did not fit |
 | Card, either side | **Back**: take back the last answer, or leave when there is none to take back. Hold **Back**: bad sentence. Hold **Confirm**: card menu. Hold **Side Down**: hide or show the button hints |
 | All senses | **Right** or **Side Down**: more. **Left** or **Side Up**: back to the first. **Confirm** or **Back**: the card |
 | Sources | **Side Up / Down**: move. **Confirm**: study that source, tag or series. Hold **Confirm**: the source's grammar list. **Left / Right**: Sources, By tag, By series. **Back**: Today |
+| Grammar list | **Side Up / Down**: move. **Confirm**: open the pattern. **Left / Right**: page. **Back**: Sources |
+| A pattern | **Left**: make a card of it, or remove the card. **Right**: what your grammar dictionaries say, when the desktop sent it. **Side Up / Down**: previous, next. **Confirm** or **Back**: the list |
+| Phrases | **Side Up / Down**: move. **Confirm**: tick or untick. **Left / Right**: page. **Back**: Today |
 | Done | **Right**: more new cards, or carry on into the other sources. **Left**: Sources. **Confirm** or **Back**: Home |
 | Options | **Side Up / Down**: move. **Confirm**: change. **Back**: Today |
 
@@ -147,21 +150,35 @@ lists the others. Phrases are marked in the desktop program, under *Phrases*.
   <img src="images/sumitsubo/card-phrase-front.png" width="230" alt="Say it card for a set phrase">
 </p>
 
+**The phrases to say.** From *Today*, **Side Down** (on a touch reader, tap *Side Down: phrases
+to say* at the foot) lists the set phrases of talks under the job each does, with how often your
+sources use each. **Confirm** ticks the one you need (tap its row twice on a touch reader); its
+Say it card arrives with the next sync. The line at the top is what the card will ask.
+
+<p align="center">
+  <img src="images/sumitsubo/phrase-list.png" width="230" alt="The phrases of talks, two ticked">
+</p>
+
 ### Grammar
 
 **The grammar list of a source.** On the *Sources* page, hold **Confirm** on a source (on a touch
 reader, tap *Hold Confirm: its grammar* at the foot). The list gives the patterns of written and
 formal Japanese the source uses, the most used first, with how often and a line on what each
-means. **Confirm** opens one in full, with sentences of the source that use it; **Left** and
-**Right** turn the page of the list, or go to the previous and next pattern.
+means. **Confirm** opens one in full, with sentences of the source that use it.
+
+On a pattern, **Left** makes a card of it (*Make a card*; a small *card* box then marks it in the
+list) or takes the card away again. The card itself arrives with the next sync, when the desktop
+program reads what you asked for. **Right** (*Dictionary*) opens what your own grammar
+dictionaries say about the pattern, a page at a time; the button is there when you have loaded a
+dictionary on the desktop and it has an entry for the pattern.
 
 <p align="center">
   <img src="images/sumitsubo/grammar-list.png" width="230" alt="The grammar list of a source">
   <img src="images/sumitsubo/grammar-entry.png" width="230" alt="One pattern, with a sentence of the source">
 </p>
 
-**Grammar cards.** A pattern you pinned in the desktop program (the source's *Grammar* tab, *Make
-a card*) is reviewed like any other card: a sentence of yours with the pattern marked on the
+**Grammar cards.** A pattern you made a card of, here or in the desktop program (the source's
+*Grammar* tab, *Make a card*), is reviewed like any other card: a sentence of yours with the pattern marked on the
 front, the pattern and its explanation on the back.
 
 <p align="center">

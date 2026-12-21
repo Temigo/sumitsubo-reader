@@ -6,7 +6,6 @@ uint32_t u32(const std::string& s, const size_t at) {
   return static_cast<uint8_t>(s[at]) | static_cast<uint32_t>(static_cast<uint8_t>(s[at + 1])) << 8 |
          static_cast<uint32_t>(static_cast<uint8_t>(s[at + 2])) << 16 | static_cast<uint32_t>(static_cast<uint8_t>(s[at + 3])) << 24;
 }
-constexpr size_t KEEP = 8;
 }  // namespace
 
 uint32_t firstCodepoint(const std::string& s) {
@@ -19,12 +18,14 @@ uint32_t firstCodepoint(const std::string& s) {
   return (c & 0x07) << 18 | (b(1) & 0x3F) << 12 | (b(2) & 0x3F) << 6 | (b(3) & 0x3F);
 }
 
-bool BigGlyphs::open(Store& s) {
+bool BigGlyphs::open(Store& s, const char* file, const size_t keep) {
   store = &s;
+  path = file;
+  keepN = keep ? keep : 1;
   count = 0;
   recent.clear();
   std::string head;
-  if (!s.readAt(BIG_FILE, 0, 12, head) || head.compare(0, 4, "SBG2") != 0) return false;
+  if (!s.readAt(path, 0, 12, head) || head.compare(0, 4, "SBG2") != 0) return false;
   emPx = static_cast<uint8_t>(head[4]) | static_cast<uint8_t>(head[5]) << 8;
   lineH = static_cast<uint8_t>(head[6]) | static_cast<uint8_t>(head[7]) << 8;
   count = u32(head, 8);
@@ -42,17 +43,17 @@ const BigGlyph* BigGlyphs::find(const uint32_t cp) {
   std::string buf;
   while (lo < hi) {  // the index is sorted: a dozen short reads
     const uint32_t mid = lo + (hi - lo) / 2;
-    if (!store->readAt(BIG_FILE, 12 + mid * 8, 8, buf)) break;
+    if (!store->readAt(path, 12 + mid * 8, 8, buf)) break;
     const uint32_t at = u32(buf, 0);
     if (at == cp) {
       const uint32_t offset = u32(buf, 4);
       std::string rec;
-      if (store->readAt(BIG_FILE, offset, 7, rec)) {
+      if (store->readAt(path, offset, 7, rec)) {
         const int w = static_cast<uint8_t>(rec[0]), h = static_cast<uint8_t>(rec[1]);
         const size_t coded = static_cast<uint8_t>(rec[5]) | static_cast<size_t>(static_cast<uint8_t>(rec[6])) << 8;
         const size_t pixels = static_cast<size_t>(w) * static_cast<size_t>(h);
         std::string runs;
-        if (w && h && store->readAt(BIG_FILE, offset + 7, coded, runs)) {
+        if (w && h && store->readAt(path, offset + 7, coded, runs)) {
           // runs of one level, back into two bits a pixel
           g.pixels.assign((pixels + 3) / 4, '\0');
           size_t at = 0;
@@ -76,7 +77,7 @@ const BigGlyph* BigGlyphs::find(const uint32_t cp) {
     if (at < cp) lo = mid + 1;
     else hi = mid;
   }
-  if (recent.size() >= KEEP) recent.erase(recent.begin());
+  if (recent.size() >= keepN) recent.erase(recent.begin());
   recent.push_back(std::move(g));
   return recent.back().width ? &recent.back() : nullptr;
 }

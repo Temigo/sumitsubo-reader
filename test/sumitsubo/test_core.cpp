@@ -12,6 +12,7 @@
 #include <unordered_map>
 
 #include "Grammar.h"
+#include "Marks.h"
 #include "Study.h"
 #include "Lookup.h"
 #include "ReaderLink.h"
@@ -609,6 +610,70 @@ int main(int argc, char** argv) {
       }
     }
     std::printf("grammar lists: %d sources, %d patterns in all%s\n", lists, patterns, lists ? "" : " (a deck from before these lists)");
+  }
+  // Asked for on the reader: a pattern to be a card, a phrase to say. A mark shows at once, laid
+  // over what the deck says; the last mark of a thing wins; lines the deck answers for are dropped.
+  {
+    int withId = 0, pinned = 0, entries = 0;
+    for (int source = 0; source < 200; ++source) {
+      for (const auto& r : grammarPage(store, source, 0, 500)) {
+        withId += !r.id.empty();
+        pinned += r.pinned;
+        CHECK(!r.pinned || !r.id.empty());
+        if (!r.id.empty() && store.size(grammarEntryPath(r.id)) > 0) ++entries;
+      }
+    }
+    const int n = phraseCount(store);
+    int said = 0, used = 0;
+    std::vector<PhraseRow> all;
+    for (int first = 0; first < n; first += 7) {
+      const auto page = phrasePage(store, first, 7);
+      CHECK(static_cast<int>(page.size()) == std::min(7, n - first));
+      all.insert(all.end(), page.begin(), page.end());
+    }
+    CHECK(phrasePage(store, n, 7).empty());
+    for (const auto& r : all) {
+      CHECK(!r.id.empty() && !r.shown.empty() && !r.job.empty() && !r.prompt.empty() && r.count >= 0);
+      said += r.said;
+      used += r.count > 0;
+      if (!r.sentence.empty()) CHECK(!parseSentence(r.sentence, false).empty());
+    }
+    std::printf("patterns with an id: %d (%d with a card, %d with a dictionary entry); phrases: %d (%d to say, %d in your sources)%s\n", withId, pinned,
+                entries, n, said, used, n ? "" : " (a deck from before the phrase list)");
+    store.remove(MARKS_FILE);
+    Marks m;
+    m.load(store);
+    CHECK(m.pending() == 0 && m.is('g', "monono", true) && !m.is('g', "monono", false));
+    m.set(store, day, 'g', "monono", true);
+    m.set(store, day, 'p', "next_tsugini", true);
+    CHECK(m.is('g', "monono", false) && m.is('p', "next_tsugini", false) && !m.is('p', "monono", false) && !m.is('g', "other", false));
+    m.set(store, day, 'g', "monono", false);
+    CHECK(!m.is('g', "monono", true) && m.pending() == 3);
+    Marks again;  // as after the screen was left and opened again
+    again.load(store);
+    CHECK(again.pending() == 3 && !again.is('g', "monono", true) && again.is('p', "next_tsugini", false));
+    std::string text;
+    CHECK(store.read(MARKS_FILE, text));
+    std::ostringstream want;
+    want << day << ",g,monono,1\n" << day << ",p,next_tsugini,1\n" << day << ",g,monono,0\n";
+    CHECK(text == want.str());
+    // The desktop has read two of the three lines: only the third is still laid over the deck.
+    std::string ini, kept;
+    CHECK(store.read("/sumitsubo/deck/deck.ini", ini));
+    kept = ini;
+    const size_t at = ini.find("marks_lines=");
+    if (at != std::string::npos) ini.erase(at, ini.find('\n', at) - at + 1);
+    CHECK(store.write("/sumitsubo/deck/deck.ini", ini + "marks_lines=2\n"));
+    Marks later;
+    later.load(store);
+    CHECK(later.pending() == 1 && !later.is('g', "monono", true) && !later.is('p', "next_tsugini", false) && later.is('p', "next_tsugini", true));
+    // A file shorter than the deck says was read is a new one: all of it counts.
+    CHECK(store.write("/sumitsubo/deck/deck.ini", ini + "marks_lines=9\n"));
+    Marks fresh;
+    fresh.load(store);
+    CHECK(fresh.pending() == 3);
+    CHECK(store.write("/sumitsubo/deck/deck.ini", kept));
+    store.remove(MARKS_FILE);
   }
   // Words to say. A word card's word can be marked and the mark taken back; the card stays. A
   // "say it" card can only be let go, and then it is gone for good.

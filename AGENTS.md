@@ -1176,6 +1176,20 @@ Rules that follow from this:
   the Sources page by holding Confirm. A set phrase to say is an ordinary `P` card whose head is a
   phrase, so `drawHeadline` wraps a head too wide for the large type. A reader from before this
   takes kind 6 as unknown and leaves those cards out.
+- Asking for cards on the reader (from desktop 0.19.0). The reader never makes a card: it appends
+  a line to `/sumitsubo/log/marks.csv` (`day,g|p,id,1|0`; `lib/Sumitsubo/Marks.*`) and the desktop
+  acts on it at the next sync, then writes `marks_lines` into `deck.ini`. Lines past that count
+  are laid over what the deck's lists say (column 6 of a grammar list, column 4 of
+  `phrases.tsv`), so a mark shows at once. The grammar lists carry the pattern id in column 5;
+  `grammar/e/<id>.txt` is the user's dictionary text for a pattern (plain text, at most about
+  5,000 characters, wrapped into lines only while its screen is open). `phrases.tsv` is read a
+  page at a time like the grammar lists. A deck from before this has none of these files and the
+  screens say so or leave the buttons out.
+- The word on a kanji card's front is drawn from `big2.bin` (144 px, `bigFront`, four drawings
+  kept) when the deck has it and the word has at most four characters, and is scaled down when
+  wider than the screen; the answer side keeps `big.bin` (88 px). Only one of the two sets holds
+  drawings at a time (`forget()`). A reading that does not fit beside its word goes on the next
+  line (`drawHeadline`, and the word rows of `drawKanjiAnswer`).
 - Touch: these screens are hand-drawn for six buttons, and `Touch.h` (`TapZones`) lets them say
   where they can be tapped while they draw: a footer label is its button, a row or key is itself.
   The loop turns a tap into the same `shortPress`/`longPress` the buttons give, so there is one

@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "Grammar.h"
+#include "Marks.h"
 #include "SdStore.h"
 #include "Touch.h"
 #include "activities/Activity.h"
@@ -25,7 +26,22 @@ class StudyActivity final : public Activity {
   void render(RenderLock&&) override;
 
  private:
-  enum class Screen { Message, DateCheck, Today, CardFront, CardBack, Entry, Menu, Done, Sources, Options, Grammar, GrammarEntry };
+  enum class Screen { Message, DateCheck, Today, CardFront, CardBack, Entry, Menu, Done, Sources, Options, Grammar, GrammarEntry, GrammarDict, Phrases };
+  // What was asked for here since the last sync: patterns to make cards of, phrases to say.
+  sumitsubo::Marks marks;
+  // What your grammar dictionaries say of the open pattern, cut into lines for this screen.
+  std::vector<std::string> dictLines;
+  int dictTop = 0;
+  bool grammarHasDict = false;
+  void openGrammarDict();
+  int dictPerPage() const;
+  void drawGrammarDict() const;
+  // The set phrases of talks, to tick the ones you need to say: only the page on the screen is held.
+  int phraseTotal = 0, phraseCursor = 0, phraseFirst = 0;
+  std::vector<sumitsubo::PhraseRow> phraseRows;
+  void openPhrases();
+  void phraseMove(int by);
+  void drawPhrases() const;
   // The grammar list of the source chosen on the Sources page: only the page on the screen is held.
   int grammarSource = 0, grammarTotal = 0, grammarCursor = 0, grammarFirst = 0;
   std::string grammarTitle;
@@ -39,6 +55,7 @@ class StudyActivity final : public Activity {
   void badSentence();
   void smoothCard(bool back);
   sumitsubo::BigGlyphs big;
+  sumitsubo::BigGlyphs bigFront;  // larger still, for the front of a kanji card
   void drawMark(int x, int y, int w, int h, int scale) const;
   void drawOptions() const;
   SdStore store;

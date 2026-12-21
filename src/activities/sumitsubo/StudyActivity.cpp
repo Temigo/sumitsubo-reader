@@ -126,6 +126,7 @@ void StudyActivity::onEnter() {
   sdFontSystem.ensureWordLookupFallback(renderer, WORD_FONT, 18);
   prefs = sumitsubo::Prefs::load(store);
   big.open(store);
+  bigFront.open(store, sumitsubo::BIG_FRONT_FILE, 4);
   hintsHidden = !prefs.hints;
   halTiltSensor.clearPendingEvents();
   sumitsubo::studyWantsTilt = prefs.tilt;
@@ -207,6 +208,8 @@ void StudyActivity::openGrammar(const int source, const std::string& title) {
   grammarCursor = 0;
   grammarFirst = 0;
   grammarRows = sumitsubo::grammarPage(store, source, 0, GRAMMAR_PER_PAGE);
+  marks.load(store);
+  grammarMove(0);
   screen = Screen::Grammar;
 }
 
@@ -217,6 +220,57 @@ void StudyActivity::grammarMove(const int by) {
   if (first != grammarFirst) {
     grammarFirst = first;
     grammarRows = sumitsubo::grammarPage(store, grammarSource, first, GRAMMAR_PER_PAGE);
+  }
+  const int at = grammarCursor - grammarFirst;
+  grammarHasDict = at >= 0 && at < static_cast<int>(grammarRows.size()) && !grammarRows[static_cast<size_t>(at)].id.empty() &&
+                   store.size(sumitsubo::grammarEntryPath(grammarRows[static_cast<size_t>(at)].id)) > 0;
+}
+
+int StudyActivity::dictPerPage() const {
+  return std::max(4, (renderer.getScreenHeight() - HEADER_H - FOOT_H - SIDE_LINE_H - 70) / renderer.getLineHeight(NOTE_FONT));
+}
+
+// The entry of your grammar dictionaries for the open pattern: read once and cut into lines that
+// fit, then shown a page at a time. The desktop keeps these files short enough to hold.
+void StudyActivity::openGrammarDict() {
+  dictLines.clear();
+  dictTop = 0;
+  const int at = grammarCursor - grammarFirst;
+  if (at < 0 || at >= static_cast<int>(grammarRows.size())) return;
+  std::string text;
+  if (!store.read(sumitsubo::grammarEntryPath(grammarRows[static_cast<size_t>(at)].id), text)) return;
+  const int w = renderer.getScreenWidth() - 2 * SIDE;
+  size_t from = 0;
+  while (from <= text.size() && dictLines.size() < 400) {
+    const size_t nl = text.find('\n', from);
+    const std::string para = text.substr(from, nl == std::string::npos ? std::string::npos : nl - from);
+    if (para.empty()) {
+      if (!dictLines.empty() && !dictLines.back().empty()) dictLines.emplace_back();
+    } else {
+      for (auto& line : renderer.wrappedText(NOTE_FONT, para.c_str(), w, 40)) dictLines.push_back(std::move(line));
+    }
+    if (nl == std::string::npos) break;
+    from = nl + 1;
+  }
+  screen = Screen::GrammarDict;
+}
+
+void StudyActivity::openPhrases() {
+  marks.load(store);
+  phraseTotal = sumitsubo::phraseCount(store);
+  phraseCursor = 0;
+  phraseFirst = 0;
+  phraseRows = sumitsubo::phrasePage(store, 0, GRAMMAR_PER_PAGE);
+  screen = Screen::Phrases;
+}
+
+void StudyActivity::phraseMove(const int by) {
+  if (phraseTotal <= 0) return;
+  phraseCursor = std::max(0, std::min(phraseTotal - 1, phraseCursor + by));
+  const int first = phraseCursor / GRAMMAR_PER_PAGE * GRAMMAR_PER_PAGE;
+  if (first != phraseFirst) {
+    phraseFirst = first;
+    phraseRows = sumitsubo::phrasePage(store, first, GRAMMAR_PER_PAGE);
   }
 }
 
@@ -326,6 +380,8 @@ void StudyActivity::loop() {
         sourceCursor = 0;
         sourcePage = 0;
         screen = Screen::Sources;
+      } else if (shortPress[B_DOWN]) {
+        openPhrases();
       }
       break;
     case Screen::Options:
@@ -378,11 +434,50 @@ void StudyActivity::loop() {
       if (shortPress[B_CONFIRM] && grammarTotal > 0) screen = Screen::GrammarEntry;
       break;
     }
-    case Screen::GrammarEntry:
+    case Screen::GrammarEntry: {
+      const int at = grammarCursor - grammarFirst;
+      const bool here = at >= 0 && at < static_cast<int>(grammarRows.size());
       if (shortPress[B_BACK] || shortPress[B_CONFIRM]) screen = Screen::Grammar;
-      if (shortPress[B_DOWN] || shortPress[B_RIGHT]) grammarMove(1), redraw = true;
-      if (shortPress[B_UP] || shortPress[B_LEFT]) grammarMove(-1), redraw = true;
+      if (shortPress[B_DOWN]) grammarMove(1), redraw = true;
+      if (shortPress[B_UP]) grammarMove(-1), redraw = true;
+      if (shortPress[B_LEFT] && here && !grammarRows[static_cast<size_t>(at)].id.empty()) {  // a card of it, or no longer
+        const auto& r = grammarRows[static_cast<size_t>(at)];
+        marks.set(store, today, 'g', r.id, !marks.is('g', r.id, r.pinned));
+        redraw = true;
+      }
+      if (shortPress[B_RIGHT] && grammarHasDict) openGrammarDict();
       break;
+    }
+    case Screen::GrammarDict: {
+      const int per = dictPerPage(), n = static_cast<int>(dictLines.size());
+      if (shortPress[B_BACK] || shortPress[B_CONFIRM]) {
+        dictLines.clear();
+        dictLines.shrink_to_fit();
+        screen = Screen::GrammarEntry;
+      }
+      if ((shortPress[B_DOWN] || shortPress[B_RIGHT]) && dictTop + per < n) dictTop += per, redraw = true;
+      if ((shortPress[B_UP] || shortPress[B_LEFT]) && dictTop > 0) dictTop = std::max(0, dictTop - per), redraw = true;
+      break;
+    }
+    case Screen::Phrases: {
+      const int shown = static_cast<int>(phraseRows.size());
+      if (tapGroup == T_ROW && tapIndex < shown) {  // a tap chooses the row; a tap on the chosen row ticks it
+        if (phraseFirst + tapIndex == phraseCursor) shortPress[B_CONFIRM] = true;
+        else phraseCursor = phraseFirst + tapIndex, redraw = true;
+      }
+      if (shortPress[B_BACK]) screen = Screen::Today;
+      if (shortPress[B_DOWN]) phraseMove(1), redraw = true;
+      if (shortPress[B_UP]) phraseMove(-1), redraw = true;
+      if (shortPress[B_RIGHT]) phraseMove(GRAMMAR_PER_PAGE), redraw = true;
+      if (shortPress[B_LEFT]) phraseMove(-GRAMMAR_PER_PAGE), redraw = true;
+      const int at = phraseCursor - phraseFirst;
+      if (shortPress[B_CONFIRM] && at >= 0 && at < shown) {
+        const auto& r = phraseRows[static_cast<size_t>(at)];
+        marks.set(store, today, 'p', r.id, !marks.is('p', r.id, r.said));
+        redraw = true;
+      }
+      break;
+    }
     case Screen::CardFront:
       if (longPress[B_BACK]) badSentence(), redraw = true;
       else if (longPress[B_CONFIRM]) menuCursor = 0, menuFrom = Screen::CardFront, screen = Screen::Menu;
@@ -759,6 +854,8 @@ void StudyActivity::render(RenderLock&&) {
     case Screen::Options: drawOptions(); break;
     case Screen::Grammar: drawGrammar(); break;
     case Screen::GrammarEntry: drawGrammarEntry(); break;
+    case Screen::GrammarDict: drawGrammarDict(); break;
+    case Screen::Phrases: drawPhrases(); break;
   }
   renderer.displayBuffer();
 }
@@ -814,7 +911,7 @@ void StudyActivity::drawToday() const {
   } else {
     drawWrapped(NOTE_FONT, "To study one source only, or to see how far along each one is, open Sources. Hold Confirm for the options.", SIDE, y, w, 3);
   }
-  drawFooter("Home", "Start", "Sources", "Start", nullptr);
+  drawFooter("Home", "Start", "Sources", "Start", "Side Down|phrases to say");
 }
 
 // A second pass over a card that is already on the screen in black and white: the letters are
@@ -928,11 +1025,12 @@ int StudyActivity::drawHeadline(int y, const int w) const {
   } else {
     renderer.drawText(WORD_FONT, SIDE, y, card.head.c_str(), true, EpdFontFamily::BOLD);
     const int hw = renderer.getTextWidth(WORD_FONT, card.head.c_str(), EpdFontFamily::BOLD);
-    if (!kanaOnly(card.head) && card.reading != card.head && !card.reading.empty() && hw + 18 < w) {
-      renderer.drawText(BODY_FONT, SIDE + hw + 18, y + renderer.getLineHeight(WORD_FONT) - renderer.getLineHeight(BODY_FONT) - 2,
-                        renderer.truncatedText(BODY_FONT, card.reading.c_str(), w - hw - 18).c_str());
-    }
+    const bool reading = !kanaOnly(card.head) && card.reading != card.head && !card.reading.empty();
+    const bool beside = reading && hw + 18 + renderer.getTextWidth(BODY_FONT, card.reading.c_str()) <= w;
+    if (beside)
+      renderer.drawText(BODY_FONT, SIDE + hw + 18, y + renderer.getLineHeight(WORD_FONT) - renderer.getLineHeight(BODY_FONT) - 2, card.reading.c_str());
     y += renderer.getLineHeight(WORD_FONT) + 4;
+    if (reading && !beside) y = drawWrapped(BODY_FONT, card.reading, SIDE, y - 2, w, 2) + 4;  // a long word: its reading in full, underneath
   }
   if (!card.wordClass.empty() || !card.kinds.empty()) {
     int x = SIDE;
@@ -1074,7 +1172,6 @@ void StudyActivity::drawKanji(const bool back, const int top, const int bottom) 
   // Each character comes from the deck's own large drawings when it has them (true size, four
   // greys); one it lacks is the reader font enlarged, which is rougher.
   constexpr uint16_t SCALE = 640;  // 2.5 x
-  auto& bigGlyphs = const_cast<StudyActivity*>(this)->big;
   std::vector<std::pair<std::string, const sumitsubo::BigGlyph*>> parts;
   int total = 0;
   for (size_t i = 0; i < word.size();) {
@@ -1082,26 +1179,50 @@ void StudyActivity::drawKanji(const bool back, const int top, const int bottom) 
     parts.emplace_back(word.substr(i, n), nullptr);
     i += n;
   }
+  // On the front the word stands alone and is drawn as large as the width allows, from the larger
+  // drawings when the deck has them and the word is short enough to keep them all in memory. On
+  // the back, where the answer needs the room, it keeps its usual size. Only one set of drawings
+  // is held at a time.
+  auto* self = const_cast<StudyActivity*>(this);
+  bool front = !back && self->bigFront.ready() && parts.size() <= 4;
+  if (front)
+    for (auto& part : parts) front = front && self->bigFront.find(sumitsubo::firstCodepoint(part.first)) != nullptr;
+  (front ? self->big : self->bigFront).forget();
+  auto& bigGlyphs = front ? self->bigFront : self->big;
   // looked up in one go: a later lookup may move the few glyphs that are kept
-  bool allBig = bigGlyphs.ready() && parts.size() <= 8;
+  bool allBig = front || (bigGlyphs.ready() && parts.size() <= 8);
   for (auto& part : parts) allBig = allBig && bigGlyphs.find(sumitsubo::firstCodepoint(part.first)) != nullptr;
   for (auto& part : parts) {
     if (allBig) part.second = bigGlyphs.find(sumitsubo::firstCodepoint(part.first));
     total += part.second ? part.second->advance : renderer.getTextWidthScaled(WORD_FONT, part.first.c_str(), SCALE);
   }
+  // 256 is full size: a word wider than the screen is drawn smaller, each pixel the mean of what it covers
+  const int zoom = allBig && total > w ? std::max(64, 256 * w / total) : 256;
+  total = total * zoom / 256;
   int x = (sw - total) / 2;
-  const int bigH = allBig ? bigGlyphs.lineHeight() : renderer.getLineHeightScaled(WORD_FONT, SCALE);
+  const int bigH = (allBig ? bigGlyphs.lineHeight() : renderer.getLineHeightScaled(WORD_FONT, SCALE)) * zoom / 256;
   const auto mode = renderer.getRenderMode();
   for (const auto& part : parts) {
     const std::string& ch = part.first;
     int cw;
     if (const sumitsubo::BigGlyph* g = part.second) {
-      cw = g->advance;
-      for (int gy = 0; gy < g->height; ++gy) {
-        for (int gx = 0; gx < g->width; ++gx) {
-          const uint8_t level = g->level(gx, gy);
+      cw = g->advance * zoom / 256;
+      const int outW = (g->width * zoom + 255) / 256, outH = (g->height * zoom + 255) / 256;
+      for (int gy = 0; gy < outH; ++gy) {
+        for (int gx = 0; gx < outW; ++gx) {
+          uint8_t level;
+          if (zoom == 256) {
+            level = g->level(gx, gy);
+          } else {
+            const int x0 = gx * 256 / zoom, x1 = std::min(g->width, std::max(x0 + 1, (gx + 1) * 256 / zoom));
+            const int y0 = gy * 256 / zoom, y1 = std::min(g->height, std::max(y0 + 1, (gy + 1) * 256 / zoom));
+            int sum = 0, n = 0;
+            for (int sy = y0; sy < y1; ++sy)
+              for (int sx = x0; sx < x1; ++sx) sum += g->level(sx, sy), ++n;
+            level = n ? static_cast<uint8_t>((sum * 2 + n) / (2 * n)) : 0;
+          }
           if (!level) continue;
-          const int px = x + g->left + gx, py = top + 6 + g->top + gy;
+          const int px = x + g->left * zoom / 256 + gx, py = top + 6 + g->top * zoom / 256 + gy;
           // As the reader draws its own letters: every inked pixel black first, then the two grey
           // planes say which of them are to be lightened. Without smoothing, the faint edge is left off.
           if (mode == GfxRenderer::BW) {
@@ -1176,10 +1297,16 @@ bool StudyActivity::drawKanjiAnswer(int y, const int bottom, const int maxLines)
     }
     renderer.drawLine(SIDE, y, SIDE + w, y);
     const auto style = first ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
-    renderer.drawText(BODY_FONT, SIDE, y + 6, wd.word.c_str(), true, style);
+    renderer.drawText(BODY_FONT, SIDE, y + 6, renderer.truncatedText(BODY_FONT, wd.word.c_str(), w, style).c_str(), true, style);
     const int ww = renderer.getTextWidth(BODY_FONT, wd.word.c_str(), style);
-    renderer.drawText(TEXT_FONT, SIDE + ww + 18, y + 9, wd.reading.c_str(), true, style);
-    y = meaning(wd.gloss, SIDE, y + 6 + headH, w) + 6;
+    int below = y + 6 + headH;
+    if (ww + 18 + renderer.getTextWidth(TEXT_FONT, wd.reading.c_str(), style) <= w) {
+      renderer.drawText(TEXT_FONT, SIDE + ww + 18, y + 9, wd.reading.c_str(), true, style);
+    } else {  // a long word: its reading underneath, not cut off at the edge
+      renderer.drawText(TEXT_FONT, SIDE, below, renderer.truncatedText(TEXT_FONT, wd.reading.c_str(), w, style).c_str(), true, style);
+      below += renderer.getLineHeight(TEXT_FONT) + 2;
+    }
+    y = meaning(wd.gloss, SIDE, below, w) + 6;
     first = false;
   }
   return cut;
@@ -1357,8 +1484,16 @@ void StudyActivity::drawGrammar() const {
     if (on) renderer.fillRect(SIDE - 8, y + 2, w + 16, rowH - 2);
     const std::string times = std::to_string(r.count) + "x";
     const int tw = renderer.getTextWidth(TEXT_FONT, times.c_str(), EpdFontFamily::BOLD);
-    renderer.drawText(TEXT_FONT, SIDE, y + 12, renderer.truncatedText(TEXT_FONT, r.shown.c_str(), w - tw - 16, EpdFontFamily::BOLD).c_str(), ink, EpdFontFamily::BOLD);
+    const bool carded = marks.is('g', r.id, r.pinned);
+    const int cardW = carded ? renderer.getTextWidth(RUBY_FONT, "card") + 20 : 0;
+    renderer.drawText(TEXT_FONT, SIDE, y + 12, renderer.truncatedText(TEXT_FONT, r.shown.c_str(), w - tw - 16 - cardW, EpdFontFamily::BOLD).c_str(), ink,
+                      EpdFontFamily::BOLD);
     renderer.drawText(TEXT_FONT, SIDE + w - tw, y + 12, times.c_str(), ink, EpdFontFamily::BOLD);
+    if (carded) {  // it has a card, or will after the next sync
+      const int cx = SIDE + w - tw - cardW - 4;
+      renderer.drawRect(cx, y + 14, cardW - 6, renderer.getLineHeight(RUBY_FONT) + 4, ink);
+      renderer.drawText(RUBY_FONT, cx + 7, y + 16, "card", ink);
+    }
     renderer.drawText(RUBY_FONT, SIDE, y + 16 + renderer.getLineHeight(TEXT_FONT),
                       renderer.truncatedText(RUBY_FONT, (r.reg + "  -  " + r.text).c_str(), w).c_str(), ink);
     y += rowH;
@@ -1392,5 +1527,80 @@ void StudyActivity::drawGrammarEntry() const {
     y = drawSentence(s, SIDE, y, w, fitFont(s, w, bottom - y, false), false) + 12;
   }
   if (r.sentences.empty()) drawWrapped(NOTE_FONT, "Its sentences in this source are too long to show here.", SIDE, y, w, 2);
-  drawFooter("Back", "List", "Previous", "Next", "Side Up / Down|previous, next");
+  const bool carded = marks.is('g', r.id, r.pinned);
+  if (carded) {
+    const char* note = r.pinned ? "This pattern has a card." : "A card of this pattern arrives with the next sync.";
+    renderer.drawText(RUBY_FONT, SIDE, bottom - renderer.getLineHeight(RUBY_FONT), note);
+  } else if (r.pinned) {
+    renderer.drawText(RUBY_FONT, SIDE, bottom - renderer.getLineHeight(RUBY_FONT), "Its card goes at the next sync.");
+  }
+  drawFooter("Back", "List", r.id.empty() ? "" : carded ? "Remove card" : "Make a card", grammarHasDict ? "Dictionary" : "", "Side Up / Down|previous, next");
+}
+
+// What your own grammar dictionaries say about the pattern, a page at a time.
+void StudyActivity::drawGrammarDict() const {
+  const int w = renderer.getScreenWidth() - 2 * SIDE;
+  const int per = dictPerPage(), n = static_cast<int>(dictLines.size());
+  const int at = grammarCursor - grammarFirst;
+  drawHeader("DICTIONARY", n ? std::to_string(dictTop / per + 1) + " / " + std::to_string((n + per - 1) / per) : "");
+  int y = HEADER_H + 14;
+  if (at >= 0 && at < static_cast<int>(grammarRows.size())) {
+    renderer.drawText(TEXT_FONT, SIDE, y, renderer.truncatedText(TEXT_FONT, grammarRows[static_cast<size_t>(at)].shown.c_str(), w, EpdFontFamily::BOLD).c_str(), true,
+                      EpdFontFamily::BOLD);
+  }
+  y += renderer.getLineHeight(TEXT_FONT) + 6;
+  renderer.fillRect(SIDE, y, w, 2);
+  y += 10;
+  const int lh = renderer.getLineHeight(NOTE_FONT);
+  for (int i = dictTop; i < std::min(n, dictTop + per); ++i) {
+    if (!dictLines[static_cast<size_t>(i)].empty()) renderer.drawText(NOTE_FONT, SIDE, y, dictLines[static_cast<size_t>(i)].c_str());
+    y += lh;
+  }
+  if (!n) drawWrapped(TEXT_FONT, "This entry could not be read.", SIDE, y, w, 2);
+  drawFooter("Back", "Back", dictTop > 0 ? "Page up" : "", dictTop + per < n ? "Page down" : "", "Side Up / Down|page");
+}
+
+// The set phrases of talks under the job each does. A tick says you need to say one: its card,
+// which asks with the job, arrives with the next sync.
+void StudyActivity::drawPhrases() const {
+  const int w = renderer.getScreenWidth() - 2 * SIDE;
+  const int last = std::min(phraseTotal, phraseFirst + static_cast<int>(phraseRows.size()));
+  drawHeader("PHRASES", phraseTotal ? std::to_string(phraseFirst + 1) + " - " + std::to_string(last) + " of " + std::to_string(phraseTotal) : "");
+  int y = HEADER_H + 10;
+  const int at = phraseCursor - phraseFirst;
+  const bool here = at >= 0 && at < static_cast<int>(phraseRows.size());
+  renderer.drawText(RUBY_FONT, SIDE, y, renderer.truncatedText(RUBY_FONT, here ? phraseRows[static_cast<size_t>(at)].prompt.c_str() : "", w).c_str());
+  y += renderer.getLineHeight(RUBY_FONT) + 8;
+  renderer.fillRect(SIDE, y, w, 2);
+  if (!phraseTotal) {
+    drawWrapped(TEXT_FONT, "No phrase list on the card yet. The desktop program writes one at a sync (version 0.19.0 or later).", SIDE, y + 30, w, 5);
+    drawFooter("Back", "", "", "", "");
+    return;
+  }
+  const int rowH = 84, box = 22;
+  bool ticked = false;
+  for (int i = 0; i < static_cast<int>(phraseRows.size()); ++i) {
+    const auto& r = phraseRows[static_cast<size_t>(i)];
+    const bool on = phraseFirst + i == phraseCursor, ink = !on;
+    const bool said = marks.is('p', r.id, r.said);
+    if (on) ticked = said;
+    taps.add(0, y + 2, renderer.getScreenWidth(), rowH, sumitsubo::TapZones::Item, T_ROW, i);
+    if (on) renderer.fillRect(SIDE - 8, y + 2, w + 16, rowH - 2);
+    renderer.drawRect(SIDE, y + 16, box, box, 2, ink);
+    if (said) {  // a tick: two strokes, three pixels thick
+      for (int t = 0; t < 3; ++t) {
+        renderer.drawLine(SIDE + 4, y + 27 + t, SIDE + 9, y + 32 + t, ink);
+        renderer.drawLine(SIDE + 9, y + 32 + t, SIDE + 18, y + 19 + t, ink);
+      }
+    }
+    const std::string times = r.count ? std::to_string(r.count) + "x" : "";
+    const int tw = times.empty() ? 0 : renderer.getTextWidth(TEXT_FONT, times.c_str(), EpdFontFamily::BOLD) + 12;
+    renderer.drawText(TEXT_FONT, SIDE + box + 12, y + 12, renderer.truncatedText(TEXT_FONT, r.shown.c_str(), w - box - 12 - tw, EpdFontFamily::BOLD).c_str(), ink,
+                      EpdFontFamily::BOLD);
+    if (tw) renderer.drawText(TEXT_FONT, SIDE + w - tw + 12, y + 12, times.c_str(), ink, EpdFontFamily::BOLD);
+    renderer.drawText(RUBY_FONT, SIDE + box + 12, y + 16 + renderer.getLineHeight(TEXT_FONT), renderer.truncatedText(RUBY_FONT, r.job.c_str(), w - box - 12).c_str(), ink);
+    y += rowH;
+    renderer.drawLine(SIDE, y, SIDE + w, y);
+  }
+  drawFooter("Back", ticked ? "Untick" : "I need this", "Page up", "Page down", "Side Up / Down|move");
 }
