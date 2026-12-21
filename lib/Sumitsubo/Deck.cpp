@@ -25,6 +25,7 @@ Kind kindOf(const std::string& c) {
   if (c == "X") return Kind::Contrast;
   if (c == "L") return Kind::Listen;
   if (c == "P") return Kind::Produce;
+  if (c == "G") return Kind::Grammar;
   return Kind::Unknown;
 }
 
@@ -140,6 +141,7 @@ bool parseCard(const std::string& line, Card& out) {
     case Kind::Colloc:
     case Kind::Listen:
     case Kind::Produce:
+    case Kind::Grammar:
       for (const auto& it : items) {
         Sentence s = parseSentence(it, true);
         if (!s.empty()) out.sentences.push_back(std::move(s));

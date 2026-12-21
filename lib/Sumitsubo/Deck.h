@@ -23,8 +23,9 @@ constexpr size_t MAX_LIVE_BYTES = 8 * 1024;  // the reader holds its lists in me
 
 // Produce is the "say it" card: a sentence with the word left out and its meaning, asking for the word.
 // The numbers are those of index.bin (device.py, KIND_CODE); a kind this reader does not know is Unknown.
-enum class Kind : uint8_t { Word, Kanji, Colloc, Contrast, Listen, Produce, Unknown };
-constexpr int KINDS = 6;  // the kinds that are counted
+// Grammar is a pattern you pinned on the desktop (〜ものの): shown in a sentence, explained on the back.
+enum class Kind : uint8_t { Word, Kanji, Colloc, Contrast, Listen, Produce, Grammar, Unknown };
+constexpr int KINDS = 7;  // the kinds that are counted
 
 // A stretch of a sentence drawn one way: plain, the tested part, or a word with furigana.
 struct Run {
@@ -55,7 +56,7 @@ struct Card {
   int strokes = 0;                   // kanji
   std::string family;                // its word family, as "〜率: 透過率 吸収率" (decks from desktop 0.16.0)
   bool say = false;                  // the word is marked as one to say (the desktop made, or will make, a "say it" card)
-  std::vector<Sentence> sentences;  // word, collocation, say it
+  std::vector<Sentence> sentences;  // word, collocation, say it, grammar
   std::vector<Word> words;          // kanji
   std::vector<Member> members;      // contrast
   Sentence sentence;                // kanji: one sentence with its first word

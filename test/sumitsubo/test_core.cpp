@@ -11,6 +11,7 @@
 #include <new>
 #include <unordered_map>
 
+#include "Grammar.h"
 #include "Study.h"
 #include "Lookup.h"
 #include "ReaderLink.h"
@@ -302,7 +303,7 @@ int main(int argc, char** argv) {
   CHECK(st.size() > 100 && c.fresh == st.settings().dailyNew);
 
   // every supported kind parses, and the tested part is marked
-  int kinds[KINDS] = {0, 0, 0, 0, 0, 0}, marked = 0, ruby = 0, families = 0, toSay = 0;
+  int kinds[KINDS] = {}, marked = 0, ruby = 0, families = 0, toSay = 0, gapped = 0;
   store.lines("/sumitsubo/deck/cards.tsv", [&](uint32_t, const std::string& line) {
     Card k;
     if (parseCard(line, k)) {
@@ -317,6 +318,15 @@ int main(int argc, char** argv) {
       families += !k.family.empty();
       toSay += k.kind == Kind::Word && k.say;
       if (!k.family.empty()) CHECK(k.family.find(": ") != std::string::npos && k.family.find('\x1f') == std::string::npos);
+      if (k.kind == Kind::Grammar) {  // a pinned pattern: named, explained, and marked in each of its sentences
+        CHECK(!k.head.empty() && !k.gloss.empty() && !k.sentences.empty() && k.reading.empty());
+        for (const auto& s : k.sentences) {
+          int targets = 0;
+          for (const auto& r : s.runs) targets += r.target;
+          CHECK(targets >= 1);
+          gapped += targets > 1;
+        }
+      }
       if (k.kind == Kind::Produce) {  // a "say it" card: its word is marked, it has a meaning to ask with, a sentence marks where the word goes
         CHECK(k.say && !k.head.empty() && !sayPrompt(k.gloss).empty());
         for (const auto& s : k.sentences) {
@@ -330,7 +340,7 @@ int main(int argc, char** argv) {
   });
   std::printf("kinds: %d word, %d kanji, %d collocation, %d contrast, %d say it; %d marked spans, %d furigana; %d cards in a family, %d words to say\n", kinds[0],
               kinds[1], kinds[2], kinds[3], kinds[5], marked, ruby, families, toSay);
-  CHECK(toSay >= kinds[5]);  // every "say it" card's word is marked on its word card too (a collocation has none)
+  std::printf("%d grammar cards, %d of their sentences with a pattern in two parts\n", kinds[6], gapped);
   CHECK(sayPrompt("proofreading; correction of press | calibration | third") == "proofreading; correction of press / calibration");
   CHECK(sayPrompt("a; b; c; d") == "a; b; c" && sayPrompt("") == "" && sayPrompt("to think, feel, etc.") == "to think, feel, etc.");
   CHECK(firstChar("けんしゅつ") == "け" && firstChar("abc") == "a" && firstChar("") == "");
@@ -567,6 +577,38 @@ int main(int argc, char** argv) {
     } else {
       std::printf("no book in this deck: the book checks were skipped\n");
     }
+  }
+  // The grammar list of a source: counted, read a page at a time, the most used pattern first.
+  {
+    int lists = 0, patterns = 0;
+    for (int source = 0; source < 200; ++source) {
+      const int n = grammarCount(store, source);
+      if (!n) {
+        CHECK(grammarPage(store, source, 0, 7).empty());
+        continue;
+      }
+      ++lists;
+      patterns += n;
+      std::vector<GrammarRow> all;
+      for (int first = 0; first < n; first += 7) {
+        const auto page = grammarPage(store, source, first, 7);
+        CHECK(static_cast<int>(page.size()) == std::min(7, n - first));
+        all.insert(all.end(), page.begin(), page.end());
+      }
+      CHECK(static_cast<int>(all.size()) == n && grammarPage(store, source, n, 7).empty());
+      for (size_t i = 0; i < all.size(); ++i) {
+        const auto& r = all[i];
+        CHECK(!r.shown.empty() && !r.text.empty() && !r.reg.empty() && r.count >= 1 && r.sentences.size() <= 2);
+        if (i) CHECK(all[i - 1].count >= r.count);
+        for (const auto& packed : r.sentences) {
+          const Sentence s = parseSentence(packed, false);
+          int targets = 0;
+          for (const auto& run : s.runs) targets += run.target;
+          CHECK(!s.empty() && targets >= 1);
+        }
+      }
+    }
+    std::printf("grammar lists: %d sources, %d patterns in all%s\n", lists, patterns, lists ? "" : " (a deck from before these lists)");
   }
   // Words to say. A word card's word can be marked and the mark taken back; the card stays. A
   // "say it" card can only be let go, and then it is gone for good.

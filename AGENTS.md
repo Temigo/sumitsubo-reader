@@ -1169,6 +1169,13 @@ Rules that follow from this:
   (`ST_SAY`, `ST_UNSAY`, for lines the deck does not yet answer for), on a "say it" card `unsay`
   suspends it. The deck format did not change for this: an older reader takes kind 5 as unknown
   and leaves those cards out, and a newer reader reads an older deck.
+- Grammar (from desktop 0.17.0). A pinned pattern is a card of `Kind::Grammar` (code `G`, 6),
+  parsed and drawn like a word card: head the pattern, no reading, the register where a word's
+  class goes. The list of a source is not in the deck's index: it is a file a source,
+  `/sumitsubo/deck/grammar/<id>.tsv`, read a page at a time (`lib/Sumitsubo/Grammar.*`), opened from
+  the Sources page by holding Confirm. A set phrase to say is an ordinary `P` card whose head is a
+  phrase, so `drawHeadline` wraps a head too wide for the large type. A reader from before this
+  takes kind 6 as unknown and leaves those cards out.
 - Touch: these screens are hand-drawn for six buttons, and `Touch.h` (`TapZones`) lets them say
   where they can be tapped while they draw: a footer label is its button, a row or key is itself.
   The loop turns a tap into the same `shortPress`/`longPress` the buttons give, so there is one

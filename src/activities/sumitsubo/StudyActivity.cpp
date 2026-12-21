@@ -24,6 +24,7 @@ constexpr int SIDE_LINE_H = 30;      // the line above the button row that says 
 constexpr int FOOT_H = 52;           // the button row: four cells, one per front button
 constexpr unsigned long LONG_MS = 700;
 constexpr int SOURCES_PER_PAGE = 5;
+constexpr int GRAMMAR_PER_PAGE = 7;
 constexpr int BODY_FONT = NOTOSERIF_16_FONT_ID;   // sentences
 constexpr int WORD_FONT = NOTOSERIF_18_FONT_ID;
 constexpr int TEXT_FONT = UI_12_FONT_ID;          // meanings, messages
@@ -105,6 +106,7 @@ const char* kindName(const Kind k) {
     case Kind::Colloc: return "COLLOCATION";
     case Kind::Contrast: return "CONTRAST";
     case Kind::Produce: return "SAY IT";
+    case Kind::Grammar: return "GRAMMAR";
     default: return "CARD";
   }
 }
@@ -195,6 +197,27 @@ std::vector<StudyActivity::MenuRow> StudyActivity::menuRows() const {
   rows.push_back({"Leave Study", MenuAct::Leave});
   rows.push_back({"Cancel", MenuAct::Cancel});
   return rows;
+}
+
+// The grammar list of a source, from the Sources page.
+void StudyActivity::openGrammar(const int source, const std::string& title) {
+  grammarSource = source;
+  grammarTitle = title;
+  grammarTotal = sumitsubo::grammarCount(store, source);
+  grammarCursor = 0;
+  grammarFirst = 0;
+  grammarRows = sumitsubo::grammarPage(store, source, 0, GRAMMAR_PER_PAGE);
+  screen = Screen::Grammar;
+}
+
+void StudyActivity::grammarMove(const int by) {
+  if (grammarTotal <= 0) return;
+  grammarCursor = std::max(0, std::min(grammarTotal - 1, grammarCursor + by));
+  const int first = grammarCursor / GRAMMAR_PER_PAGE * GRAMMAR_PER_PAGE;
+  if (first != grammarFirst) {
+    grammarFirst = first;
+    grammarRows = sumitsubo::grammarPage(store, grammarSource, first, GRAMMAR_PER_PAGE);
+  }
 }
 
 void StudyActivity::nextCard() {
@@ -331,7 +354,10 @@ void StudyActivity::loop() {
       if (shortPress[B_BACK]) screen = Screen::Today;
       if (shortPress[B_DOWN] && sourceCursor + 1 < n) ++sourceCursor, redraw = true;
       if (shortPress[B_UP] && sourceCursor > 0) --sourceCursor, redraw = true;
-      if (shortPress[B_CONFIRM] && n) {
+      if (longPress[B_CONFIRM] && n && sourcePage == 0) {  // the patterns this source uses
+        const auto& row = rows()[static_cast<size_t>(sourceCursor)];
+        openGrammar(row.source.id, row.source.title);
+      } else if (shortPress[B_CONFIRM] && n) {
         const auto& row = rows()[static_cast<size_t>(sourceCursor)];
         sessionName = row.source.title;
         if (sourcePage == 0) study.start(row.source.id);
@@ -341,6 +367,22 @@ void StudyActivity::loop() {
       }
       break;
     }
+    case Screen::Grammar: {
+      const int shown = static_cast<int>(grammarRows.size());
+      if (tapGroup == T_ROW && tapIndex < shown) grammarCursor = grammarFirst + tapIndex, shortPress[B_CONFIRM] = true;
+      if (shortPress[B_BACK]) screen = Screen::Sources;
+      if (shortPress[B_DOWN]) grammarMove(1), redraw = true;
+      if (shortPress[B_UP]) grammarMove(-1), redraw = true;
+      if (shortPress[B_RIGHT]) grammarMove(GRAMMAR_PER_PAGE), redraw = true;
+      if (shortPress[B_LEFT]) grammarMove(-GRAMMAR_PER_PAGE), redraw = true;
+      if (shortPress[B_CONFIRM] && grammarTotal > 0) screen = Screen::GrammarEntry;
+      break;
+    }
+    case Screen::GrammarEntry:
+      if (shortPress[B_BACK] || shortPress[B_CONFIRM]) screen = Screen::Grammar;
+      if (shortPress[B_DOWN] || shortPress[B_RIGHT]) grammarMove(1), redraw = true;
+      if (shortPress[B_UP] || shortPress[B_LEFT]) grammarMove(-1), redraw = true;
+      break;
     case Screen::CardFront:
       if (longPress[B_BACK]) badSentence(), redraw = true;
       else if (longPress[B_CONFIRM]) menuCursor = 0, menuFrom = Screen::CardFront, screen = Screen::Menu;
@@ -521,6 +563,7 @@ void StudyActivity::drawFooter(const char* back, const char* confirm, const char
       x += renderer.getTextWidth(NOTE_FONT, action.c_str(), EpdFontFamily::BOLD) + gap;
       // a hint that names one button is that button when tapped
       if (name == "Hold Back") taps.add(from - 10, y - 6, x - from - gap + 20, SIDE_LINE_H + 6, sumitsubo::TapZones::Hold, B_BACK);
+      else if (name == "Hold Confirm") taps.add(from - 10, y - 6, x - from - gap + 20, SIDE_LINE_H + 6, sumitsubo::TapZones::Hold, B_CONFIRM);
       else if (name == "Side Up") taps.add(from - 10, y - 6, x - from - gap + 20, SIDE_LINE_H + 6, sumitsubo::TapZones::Press, B_UP);
       else if (name == "Down" || name == "Side Down") taps.add(from - 10, y - 6, x - from - gap + 20, SIDE_LINE_H + 6, sumitsubo::TapZones::Press, B_DOWN);
       if (tab == std::string::npos) break;
@@ -714,6 +757,8 @@ void StudyActivity::render(RenderLock&&) {
     case Screen::Done: drawDone(); break;
     case Screen::Sources: drawSources(); break;
     case Screen::Options: drawOptions(); break;
+    case Screen::Grammar: drawGrammar(); break;
+    case Screen::GrammarEntry: drawGrammarEntry(); break;
   }
   renderer.displayBuffer();
 }
@@ -758,6 +803,7 @@ void StudyActivity::drawToday() const {
   std::string kinds = std::to_string(c.byKind[0]) + " word  -  " + std::to_string(c.byKind[1]) + " kanji  -  " +
                       std::to_string(c.byKind[2]) + " collocation  -  " + std::to_string(c.byKind[3]) + " contrast";
   if (c.byKind[5] > 0) kinds += "  -  " + std::to_string(c.byKind[5]) + " say it";
+  if (c.byKind[6] > 0) kinds += "  -  " + std::to_string(c.byKind[6]) + " grammar";
   y = drawWrapped(NOTE_FONT, kinds, SIDE, y, w, 2) + 30;   // two lines on a narrow screen
   if (taps.enabled) {  // where Confirm cannot be held (it is the power button too), the options are a tap away
     const int below = drawWrapped(NOTE_FONT, "To study one source only, or to see how far along each one is, open Sources.", SIDE, y, w, 3) + 18;
@@ -876,14 +922,18 @@ void StudyActivity::drawCard(const bool back) const {
 // The word, large, with its reading smaller beside it (none for a word written in kana), and under
 // it what kind of word it is. Returns where the meaning starts.
 int StudyActivity::drawHeadline(int y, const int w) const {
-  const std::string head = renderer.truncatedText(WORD_FONT, card.head.c_str(), w, EpdFontFamily::BOLD);
-  renderer.drawText(WORD_FONT, SIDE, y, head.c_str(), true, EpdFontFamily::BOLD);
-  const int hw = renderer.getTextWidth(WORD_FONT, head.c_str(), EpdFontFamily::BOLD);
-  if (!kanaOnly(card.head) && card.reading != card.head && !card.reading.empty() && hw + 18 < w) {
-    renderer.drawText(BODY_FONT, SIDE + hw + 18, y + renderer.getLineHeight(WORD_FONT) - renderer.getLineHeight(BODY_FONT) - 2,
-                      renderer.truncatedText(BODY_FONT, card.reading.c_str(), w - hw - 18).c_str());
+  if (renderer.getTextWidth(WORD_FONT, card.head.c_str(), EpdFontFamily::BOLD) > w) {
+    // a set phrase or a pattern with its variants: too long for the large type, so on up to three lines of the smaller
+    y = drawWrapped(BODY_FONT, card.head, SIDE, y, w, 3, true) + 4;
+  } else {
+    renderer.drawText(WORD_FONT, SIDE, y, card.head.c_str(), true, EpdFontFamily::BOLD);
+    const int hw = renderer.getTextWidth(WORD_FONT, card.head.c_str(), EpdFontFamily::BOLD);
+    if (!kanaOnly(card.head) && card.reading != card.head && !card.reading.empty() && hw + 18 < w) {
+      renderer.drawText(BODY_FONT, SIDE + hw + 18, y + renderer.getLineHeight(WORD_FONT) - renderer.getLineHeight(BODY_FONT) - 2,
+                        renderer.truncatedText(BODY_FONT, card.reading.c_str(), w - hw - 18).c_str());
+    }
+    y += renderer.getLineHeight(WORD_FONT) + 4;
   }
-  y += renderer.getLineHeight(WORD_FONT) + 4;
   if (!card.wordClass.empty() || !card.kinds.empty()) {
     int x = SIDE;
     const int lh = renderer.getLineHeight(RUBY_FONT);
@@ -987,7 +1037,7 @@ void StudyActivity::drawWordLike(const bool back, const int top, const int botto
     // hint is asked for or the card is turned: the word's class, then how the answer starts.
     const int lineH = renderer.getLineHeight(BODY_FONT);
     int x = SIDE;
-    if (!card.wordClass.empty()) {
+    if (!card.wordClass.empty() && !back) {  // on the back it stands under the answer
       renderer.drawText(RUBY_FONT, x, y + lineH - renderer.getLineHeight(RUBY_FONT) - 4, card.wordClass.c_str());
       x += renderer.getTextWidth(RUBY_FONT, card.wordClass.c_str()) + 24;
     }
@@ -1280,5 +1330,67 @@ void StudyActivity::drawSources() const {
     drawWrapped(TEXT_FONT, sourcePage == 1 ? "No source has a tag yet. Give your sources tags in the desktop program, then sync."
                                            : "No source is in a series yet. Set a series on a source's page in the desktop program, then sync.",
                 SIDE, y + 30, w, 4);
-  drawFooter("Back", n ? "Study this" : "", shorter[(sourcePage + 2) % 3], shorter[(sourcePage + 1) % 3], "Side Up / Down|move, and turn the page");
+  drawFooter("Back", n ? "Study this" : "", shorter[(sourcePage + 2) % 3], shorter[(sourcePage + 1) % 3],
+             n && sourcePage == 0 ? "Side Up / Down|move\tHold Confirm|its grammar" : "Side Up / Down|move, and turn the page");
+}
+
+// The patterns a source uses, the most used first: the pattern, how often, and what it means.
+void StudyActivity::drawGrammar() const {
+  const int w = renderer.getScreenWidth() - 2 * SIDE;
+  const int last = std::min(grammarTotal, grammarFirst + static_cast<int>(grammarRows.size()));
+  drawHeader("GRAMMAR", grammarTotal ? std::to_string(grammarFirst + 1) + " - " + std::to_string(last) + " of " + std::to_string(grammarTotal) : "");
+  int y = HEADER_H + 10;
+  renderer.drawText(RUBY_FONT, SIDE, y, renderer.truncatedText(RUBY_FONT, grammarTitle.c_str(), w).c_str());
+  y += renderer.getLineHeight(RUBY_FONT) + 8;
+  renderer.fillRect(SIDE, y, w, 2);
+  if (!grammarTotal) {
+    drawWrapped(TEXT_FONT, "No grammar list for this source. The desktop program writes one at a sync (version 0.17.0 or later) when the source uses any of the patterns it knows.",
+                SIDE, y + 30, w, 6);
+    drawFooter("Back", "", "", "", "");
+    return;
+  }
+  const int rowH = 84;
+  for (int i = 0; i < static_cast<int>(grammarRows.size()); ++i) {
+    const auto& r = grammarRows[static_cast<size_t>(i)];
+    const bool on = grammarFirst + i == grammarCursor, ink = !on;
+    taps.add(0, y + 2, renderer.getScreenWidth(), rowH, sumitsubo::TapZones::Item, T_ROW, i);
+    if (on) renderer.fillRect(SIDE - 8, y + 2, w + 16, rowH - 2);
+    const std::string times = std::to_string(r.count) + "x";
+    const int tw = renderer.getTextWidth(TEXT_FONT, times.c_str(), EpdFontFamily::BOLD);
+    renderer.drawText(TEXT_FONT, SIDE, y + 12, renderer.truncatedText(TEXT_FONT, r.shown.c_str(), w - tw - 16, EpdFontFamily::BOLD).c_str(), ink, EpdFontFamily::BOLD);
+    renderer.drawText(TEXT_FONT, SIDE + w - tw, y + 12, times.c_str(), ink, EpdFontFamily::BOLD);
+    renderer.drawText(RUBY_FONT, SIDE, y + 16 + renderer.getLineHeight(TEXT_FONT),
+                      renderer.truncatedText(RUBY_FONT, (r.reg + "  -  " + r.text).c_str(), w).c_str(), ink);
+    y += rowH;
+    renderer.drawLine(SIDE, y, SIDE + w, y);
+  }
+  drawFooter("Back", "Open", "Page up", "Page down", "Side Up / Down|move");
+}
+
+// One pattern in full: what it means, and the source's own sentences that use it.
+void StudyActivity::drawGrammarEntry() const {
+  const int w = renderer.getScreenWidth() - 2 * SIDE, bottom = renderer.getScreenHeight() - FOOT_H - SIDE_LINE_H - 10;
+  drawHeader("GRAMMAR", std::to_string(grammarCursor + 1) + " of " + std::to_string(grammarTotal));
+  const int at = grammarCursor - grammarFirst;
+  if (at < 0 || at >= static_cast<int>(grammarRows.size())) {
+    drawFooter("Back", "", "", "", "");
+    return;
+  }
+  const auto& r = grammarRows[static_cast<size_t>(at)];
+  int y = HEADER_H + 24;
+  y = drawWrapped(BODY_FONT, r.shown, SIDE, y, w, 3, true) + 8;
+  renderer.drawText(RUBY_FONT, SIDE, y, (r.reg + "  -  " + std::to_string(r.count) + (r.count == 1 ? " time in " : " times in ")).c_str());
+  const int lead = renderer.getTextWidth(RUBY_FONT, (r.reg + "  -  " + std::to_string(r.count) + (r.count == 1 ? " time in " : " times in ")).c_str());
+  renderer.drawText(RUBY_FONT, SIDE + lead, y, renderer.truncatedText(RUBY_FONT, grammarTitle.c_str(), w - lead).c_str());
+  y += renderer.getLineHeight(RUBY_FONT) + 14;
+  y = drawWrapped(TEXT_FONT, r.text, SIDE, y, w, 5) + 14;
+  for (const auto& packed : r.sentences) {
+    if (y + 60 > bottom) break;
+    for (int x = SIDE; x < SIDE + w; x += 8) renderer.drawLine(x, y, std::min(x + 4, SIDE + w), y);
+    y += 14;
+    const sumitsubo::Sentence s = sumitsubo::parseSentence(packed, false);
+    y = drawSentence(s, SIDE, y, w, fitFont(s, w, bottom - y, false), false) + 12;
+  }
+  if (r.sentences.empty()) drawWrapped(NOTE_FONT, "Its sentences in this source are too long to show here.", SIDE, y, w, 2);
+  drawFooter("Back", "List", "Previous", "Next", "Side Up / Down|previous, next");
 }

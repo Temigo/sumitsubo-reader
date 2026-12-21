@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "Grammar.h"
 #include "SdStore.h"
 #include "Touch.h"
 #include "activities/Activity.h"
@@ -24,7 +25,15 @@ class StudyActivity final : public Activity {
   void render(RenderLock&&) override;
 
  private:
-  enum class Screen { Message, DateCheck, Today, CardFront, CardBack, Entry, Menu, Done, Sources, Options };
+  enum class Screen { Message, DateCheck, Today, CardFront, CardBack, Entry, Menu, Done, Sources, Options, Grammar, GrammarEntry };
+  // The grammar list of the source chosen on the Sources page: only the page on the screen is held.
+  int grammarSource = 0, grammarTotal = 0, grammarCursor = 0, grammarFirst = 0;
+  std::string grammarTitle;
+  std::vector<sumitsubo::GrammarRow> grammarRows;
+  void openGrammar(int source, const std::string& title);
+  void grammarMove(int by);
+  void drawGrammar() const;
+  void drawGrammarEntry() const;
   sumitsubo::Prefs prefs;
   int optionCursor = 0;
   void badSentence();

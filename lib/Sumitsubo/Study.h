@@ -27,7 +27,7 @@ constexpr int MATURE_DAYS = 21;
 struct Counts {
   int reviews = 0;  // due today
   int fresh = 0;    // new cards that would be introduced today
-  int byKind[KINDS] = {0, 0, 0, 0, 0, 0};  // reviews, by Kind
+  int byKind[KINDS] = {};  // reviews, by Kind
 };
 struct Summary {
   int cards = 0, again = 0, hard = 0, good = 0, easy = 0, started = 0;

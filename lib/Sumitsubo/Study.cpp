@@ -100,7 +100,7 @@ struct Study::Scan {
   bool live = false;  // also collect what the reader is told
   std::vector<Entry> due, fresh;
   std::vector<int32_t> taken;  // items reviewed today
-  int dueTotal = 0, byKind[KINDS] = {0, 0, 0, 0, 0, 0};
+  int dueTotal = 0, byKind[KINDS] = {};
   std::vector<uint64_t> started, mature;
 };
 
@@ -520,7 +520,7 @@ bool Study::scan(Scan& s) {
     if (!index.take(&fx, sizeof fx) || !state.take(&st, sizeof st)) return false;
     if (fx.occCount && !occ.take(pairs.get(), fx.occCount * 4u)) return false;
     if (fx.memberCount && !occ.take(members.get(), fx.memberCount * 4u)) return false;
-    const Kind kind = fx.kind <= static_cast<uint8_t>(Kind::Produce) ? static_cast<Kind>(fx.kind) : Kind::Unknown;
+    const Kind kind = fx.kind <= static_cast<uint8_t>(Kind::Grammar) ? static_cast<Kind>(fx.kind) : Kind::Unknown;
     const bool seeded = fx.flags & FX_SEEDED, isNew = st.mem.isNew();
     if (st.startedDay == today && !seeded) ++startedToday;  // new cards begun today count against today's number
     if (st.flags & ST_STARTED) ++startedSince;

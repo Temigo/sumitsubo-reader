@@ -62,7 +62,7 @@ Leave at any time. What you did is saved after every answer.
 | Card, answer | **Right**: Good. **Left**: Again. **Side Up**: Easy. **Side Down**: Hard. **Confirm**: all senses, when the definition did not fit |
 | Card, either side | **Back**: take back the last answer, or leave when there is none to take back. Hold **Back**: bad sentence. Hold **Confirm**: card menu. Hold **Side Down**: hide or show the button hints |
 | All senses | **Right** or **Side Down**: more. **Left** or **Side Up**: back to the first. **Confirm** or **Back**: the card |
-| Sources | **Side Up / Down**: move. **Confirm**: study that source, tag or series. **Left / Right**: Sources, By tag, By series. **Back**: Today |
+| Sources | **Side Up / Down**: move. **Confirm**: study that source, tag or series. Hold **Confirm**: the source's grammar list. **Left / Right**: Sources, By tag, By series. **Back**: Today |
 | Done | **Right**: more new cards, or carry on into the other sources. **Left**: Sources. **Confirm** or **Back**: Home |
 | Options | **Side Up / Down**: move. **Confirm**: change. **Back**: Today |
 
@@ -111,7 +111,8 @@ later, after `sumitsubo setup` has been run once more there.)
 | **Kanji** | A word that uses the kanji, shown large with the kanji marked, and a sentence | That reading of the kanji, and the words of yours that use it |
 | **Collocation** | A sentence with the verb left blank | The verb that goes with that noun |
 | **Contrast** | Two or three items you could mix up: look-alike kanji, same-sounding words, plain and honorific forms | Each one's reading and meaning |
-| **Say it** | A sentence with the word left out, and its meaning in a frame | The word, to be said aloud before you turn the card; other words that would also answer are listed |
+| **Say it** | A sentence with the word or phrase left out, and its meaning or its job in a frame | The word or phrase, to be said aloud before you turn the card; others that would also answer are listed |
+| **Grammar** | A sentence with a pattern marked, for a pattern you pinned on the desktop | The pattern, its register, and what it means |
 
 A word with several sentences shows a different one each time it comes round; Side Up / Down
 steps through them. The line under the sentence says which source it is from and where.
@@ -137,6 +138,37 @@ left out and the meaning, and you say the Japanese aloud, then turn the card and
 - A "say it" card is left for another day when its word's reading card is due: that card would
   show the answer.
 - The desktop holds these cards back so that only so many are being learned at one time.
+
+A set phrase of talks can be asked the same way. The frame then holds the job the phrase does
+("Say what remains to be done."), and any phrase that does the job is a right answer; the back
+lists the others. Phrases are marked in the desktop program, under *Phrases*.
+
+<p align="center">
+  <img src="images/sumitsubo/card-phrase-front.png" width="230" alt="Say it card for a set phrase">
+</p>
+
+### Grammar
+
+**The grammar list of a source.** On the *Sources* page, hold **Confirm** on a source (on a touch
+reader, tap *Hold Confirm: its grammar* at the foot). The list gives the patterns of written and
+formal Japanese the source uses, the most used first, with how often and a line on what each
+means. **Confirm** opens one in full, with sentences of the source that use it; **Left** and
+**Right** turn the page of the list, or go to the previous and next pattern.
+
+<p align="center">
+  <img src="images/sumitsubo/grammar-list.png" width="230" alt="The grammar list of a source">
+  <img src="images/sumitsubo/grammar-entry.png" width="230" alt="One pattern, with a sentence of the source">
+</p>
+
+**Grammar cards.** A pattern you pinned in the desktop program (the source's *Grammar* tab, *Make
+a card*) is reviewed like any other card: a sentence of yours with the pattern marked on the
+front, the pattern and its explanation on the back.
+
+<p align="center">
+  <img src="images/sumitsubo/card-grammar-answer.png" width="230" alt="Grammar card, answer">
+</p>
+
+The lists and these cards need a deck from desktop 0.17.0 or later.
 
 ### Word families
 
