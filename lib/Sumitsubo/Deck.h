@@ -21,7 +21,10 @@ constexpr const char* LIVE_FILE = "/sumitsubo/log/live.tsv";
 constexpr const char* FORMS_FILE = "/sumitsubo/deck/forms.tsv";  // from the desktop: see device.py, write_reader_link
 constexpr size_t MAX_LIVE_BYTES = 8 * 1024;  // the reader holds its lists in memory while a book is open
 
-enum class Kind : uint8_t { Word, Kanji, Colloc, Contrast, Listen, Unknown };
+// Produce is the "say it" card: a sentence with the word left out and its meaning, asking for the word.
+// The numbers are those of index.bin (device.py, KIND_CODE); a kind this reader does not know is Unknown.
+enum class Kind : uint8_t { Word, Kanji, Colloc, Contrast, Listen, Produce, Unknown };
+constexpr int KINDS = 6;  // the kinds that are counted
 
 // A stretch of a sentence drawn one way: plain, the tested part, or a word with furigana.
 struct Run {
@@ -50,7 +53,9 @@ struct Card {
   std::string wordClass, kinds;      // word, collocation, listening: "godan verb, transitive"; "four-character word"
   std::string ons, kuns;             // kanji: every reading it has, as KANJIDIC writes them (ドウ; おな.じ)
   int strokes = 0;                   // kanji
-  std::vector<Sentence> sentences;  // word, collocation
+  std::string family;                // its word family, as "〜率: 透過率 吸収率" (decks from desktop 0.16.0)
+  bool say = false;                  // the word is marked as one to say (the desktop made, or will make, a "say it" card)
+  std::vector<Sentence> sentences;  // word, collocation, say it
   std::vector<Word> words;          // kanji
   std::vector<Member> members;      // contrast
   Sentence sentence;                // kanji: one sentence with its first word
@@ -84,5 +89,10 @@ Sentence parseSentence(const std::string& packed, bool withSource);
 Kind kindOf(const std::string& code);
 bool parseCard(const std::string& line, Card& out);
 uint64_t parseId(const std::string& hex);
+// What a "say it" card asks with: the first two senses of a meaning, three wordings of each
+// ("proofreading; correction of press / calibration"). As say.prompt on the desktop.
+std::string sayPrompt(const std::string& gloss);
+// The first character of a reading: the hint a "say it" card can give.
+std::string firstChar(const std::string& s);
 
 }  // namespace sumitsubo

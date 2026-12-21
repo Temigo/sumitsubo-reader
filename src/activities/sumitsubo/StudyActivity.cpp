@@ -32,8 +32,6 @@ constexpr int RUBY_FONT = SMALL_FONT_ID;
 const Button BUTTONS[6] = {Button::Back, Button::Confirm, Button::Left, Button::Right, Button::Up, Button::Down};
 enum { B_BACK, B_CONFIRM, B_LEFT, B_RIGHT, B_UP, B_DOWN };
 enum { T_ROW };  // what can be tapped besides the buttons' labels: a row of a list
-const char* const MENU[] = {"Bad sentence: use another", "Suspend this card", "I know this well", "Leave Study", "Cancel"};
-constexpr int MENU_N = 5;
 constexpr int OPTIONS_N = 6;
 constexpr int MARK_OPTION = 5;  // the one option that is not on or off
 
@@ -106,6 +104,7 @@ const char* kindName(const Kind k) {
     case Kind::Kanji: return "KANJI";
     case Kind::Colloc: return "COLLOCATION";
     case Kind::Contrast: return "CONTRAST";
+    case Kind::Produce: return "SAY IT";
     default: return "CARD";
   }
 }
@@ -180,7 +179,26 @@ void StudyActivity::open(const int32_t day) {
   }
 }
 
+// A card's menu. A word card can mark its word as one to say; a "say it" card can only take that
+// back (suspending it, or calling it known, would be said of reading the word, which is another card).
+std::vector<StudyActivity::MenuRow> StudyActivity::menuRows() const {
+  std::vector<MenuRow> rows;
+  if (!card.sentences.empty()) rows.push_back({"Bad sentence: use another", MenuAct::BadSentence});
+  if (card.kind == Kind::Produce) {
+    rows.push_back({"No need to say this", MenuAct::Unsay});
+  } else {
+    rows.push_back({"Suspend this card", MenuAct::Suspend});
+    rows.push_back({"I know this well", MenuAct::Known});
+    if (card.kind == Kind::Word)
+      rows.push_back(study.currentSay(card.say) ? MenuRow{"No need to say this", MenuAct::Unsay} : MenuRow{"I need to say this", MenuAct::Say});
+  }
+  rows.push_back({"Leave Study", MenuAct::Leave});
+  rows.push_back({"Cancel", MenuAct::Cancel});
+  return rows;
+}
+
 void StudyActivity::nextCard() {
+  kanaHint = false;
   if (study.current(card)) {
     screen = Screen::CardFront;
   } else {
@@ -327,6 +345,7 @@ void StudyActivity::loop() {
       if (longPress[B_BACK]) badSentence(), redraw = true;
       else if (longPress[B_CONFIRM]) menuCursor = 0, menuFrom = Screen::CardFront, screen = Screen::Menu;
       else if (longPress[B_DOWN]) setHints(!hintsHidden), redraw = true;
+      else if (shortPress[B_LEFT] && card.kind == Kind::Produce && !kanaHint) kanaHint = true, redraw = true;  // how it starts
       else if (shortPress[B_CONFIRM] || shortPress[B_LEFT] || shortPress[B_RIGHT]) screen = Screen::CardBack;
       else if (shortPress[B_UP] || shortPress[B_DOWN]) {
         study.stepSentence(shortPress[B_UP] ? -1 : 1);
@@ -386,25 +405,34 @@ void StudyActivity::loop() {
       if ((shortPress[B_DOWN] || shortPress[B_RIGHT]) && entryCut && entryShown > 0) entryFrom += entryShown, redraw = true;
       if ((shortPress[B_UP] || shortPress[B_LEFT]) && entryFrom > 0) entryFrom = 0, redraw = true;
       break;
-    case Screen::Menu:
-      if (tapGroup == T_ROW && tapIndex < MENU_N) menuCursor = tapIndex, shortPress[B_CONFIRM] = true;
+    case Screen::Menu: {
+      const auto rows = menuRows();
+      const int n = static_cast<int>(rows.size());
+      if (tapGroup == T_ROW && tapIndex < n) menuCursor = tapIndex, shortPress[B_CONFIRM] = true;
       if (shortPress[B_BACK]) screen = menuFrom;
-      if (shortPress[B_DOWN]) menuCursor = (menuCursor + 1) % MENU_N, redraw = true;
-      if (shortPress[B_UP]) menuCursor = (menuCursor + MENU_N - 1) % MENU_N, redraw = true;
+      if (shortPress[B_DOWN]) menuCursor = (menuCursor + 1) % n, redraw = true;
+      if (shortPress[B_UP]) menuCursor = (menuCursor + n - 1) % n, redraw = true;
       if (shortPress[B_CONFIRM]) {
-        if (menuCursor == 4) {
+        using Mark = sumitsubo::Study::Mark;
+        const MenuAct act = rows[static_cast<size_t>(std::min(menuCursor, n - 1))].act;
+        if (act == MenuAct::Cancel) {
           screen = menuFrom;
-        } else if (menuCursor == 3) {
+        } else if (act == MenuAct::Leave) {
           leave();
+        } else if (act == MenuAct::Say || (act == MenuAct::Unsay && card.kind != Kind::Produce)) {
+          study.mark(act == MenuAct::Say ? Mark::Say : Mark::Unsay);  // the card stays; the desktop acts on it at the next sync
+          screen = menuFrom;
         } else {
-          study.mark(menuCursor == 0   ? sumitsubo::Study::Mark::BadSentence
-                     : menuCursor == 1 ? sumitsubo::Study::Mark::Suspend
-                                       : sumitsubo::Study::Mark::Known);
+          study.mark(act == MenuAct::BadSentence ? Mark::BadSentence
+                     : act == MenuAct::Suspend   ? Mark::Suspend
+                     : act == MenuAct::Unsay     ? Mark::Unsay
+                                                 : Mark::Known);
           nextCard();
           redraw = true;
         }
       }
       break;
+    }
     case Screen::Done: {
       if (shortPress[B_BACK] || shortPress[B_CONFIRM]) {
         lock.unlock();
@@ -670,12 +698,16 @@ void StudyActivity::render(RenderLock&&) {
       drawHeader(kindName(card.kind), "this card");
       int y = HEADER_H + 40;
       const int rowH = renderer.getLineHeight(TEXT_FONT) + 22;
-      for (int i = 0; i < MENU_N; ++i) {
+      const auto rows = menuRows();
+      for (int i = 0; i < static_cast<int>(rows.size()); ++i) {
         taps.add(0, y - 8, renderer.getScreenWidth(), rowH, sumitsubo::TapZones::Item, T_ROW, i);
         if (i == menuCursor) renderer.fillRect(SIDE - 8, y - 8, w + 16, rowH - 6);
-        renderer.drawText(TEXT_FONT, SIDE, y, MENU[i], i != menuCursor);
+        renderer.drawText(TEXT_FONT, SIDE, y, rows[static_cast<size_t>(i)].label, i != menuCursor);
         y += rowH;
       }
+      if (card.kind == Kind::Word)
+        drawWrapped(NOTE_FONT, "A word you need to say gets a second card, which gives the meaning and asks for the word. It arrives with the next sync.", SIDE,
+                    y + 10, w, 4);
       drawFooter("Cancel", "Choose", "", "", "Side Up / Down|move");
       break;
     }
@@ -723,8 +755,9 @@ void StudyActivity::drawToday() const {
   y += renderer.getLineHeight(TEXT_FONT) + 26;
   renderer.drawText(RUBY_FONT, SIDE, y, "REVIEWS", true, EpdFontFamily::BOLD);
   y += renderer.getLineHeight(RUBY_FONT) + 6;
-  const std::string kinds = std::to_string(c.byKind[0]) + " word  -  " + std::to_string(c.byKind[1]) + " kanji  -  " +
-                            std::to_string(c.byKind[2]) + " collocation  -  " + std::to_string(c.byKind[3]) + " contrast";
+  std::string kinds = std::to_string(c.byKind[0]) + " word  -  " + std::to_string(c.byKind[1]) + " kanji  -  " +
+                      std::to_string(c.byKind[2]) + " collocation  -  " + std::to_string(c.byKind[3]) + " contrast";
+  if (c.byKind[5] > 0) kinds += "  -  " + std::to_string(c.byKind[5]) + " say it";
   y = drawWrapped(NOTE_FONT, kinds, SIDE, y, w, 2) + 30;   // two lines on a narrow screen
   if (taps.enabled) {  // where Confirm cannot be held (it is the power button too), the options are a tap away
     const int below = drawWrapped(NOTE_FONT, "To study one source only, or to see how far along each one is, open Sources.", SIDE, y, w, 3) + 18;
@@ -832,7 +865,7 @@ void StudyActivity::drawCard(const bool back) const {
     const bool many = card.sentences.size() > 1;
     const bool has = !card.sentences.empty();
     taps.add(0, HEADER_H, renderer.getScreenWidth(), renderer.getScreenHeight() - FOOT_H - SIDE_LINE_H - HEADER_H, sumitsubo::TapZones::Press, B_CONFIRM);
-    drawFooter(study.canUndo() ? "Undo" : "Leave", "Show", "Show", "Show",
+    drawFooter(study.canUndo() ? "Undo" : "Leave", "Show", card.kind == Kind::Produce && !kanaHint ? "Hint" : "Show", "Show",
                many ? "Side Up / Down|next sentence\tHold Back|bad one" : has ? "Hold Back|bad sentence" : "");
   } else {
     drawFooter(study.canUndo() ? "Undo" : "Leave", definitionCut ? "Show all" : taps.enabled ? "Menu" : "Menu (hold)", "Again", "Good",
@@ -866,6 +899,13 @@ int StudyActivity::drawHeadline(int y, const int w) const {
     y += 6;
   }
   return y;
+}
+
+// The word's family, when it has one: the block and other words of yours built on it ("〜率: 透過率 吸収率").
+int StudyActivity::drawFamily(int y, const int w) const {
+  if (card.family.empty()) return y;
+  renderer.drawText(NOTE_FONT, SIDE, y, renderer.truncatedText(NOTE_FONT, card.family.c_str(), w).c_str());
+  return y + renderer.getLineHeight(NOTE_FONT) + 8;
 }
 
 // Every reading the kanji has, on then kun, the one this card asks for in bold and framed.
@@ -906,13 +946,18 @@ int StudyActivity::drawReadings(int y, const int w) const {
 
 void StudyActivity::drawWordLike(const bool back, const int top, const int bottom) const {
   const int w = renderer.getScreenWidth() - 2 * SIDE;
-  const bool colloc = card.kind == Kind::Colloc;
-  const int room = bottom - top - 230;  // what the question may take, leaving the answer its share
+  const bool produce = card.kind == Kind::Produce;
+  const bool colloc = card.kind == Kind::Colloc || produce;  // the tested part is left out on the front
+  // What a "say it" card asks with, under its sentence: the meaning, and what kind of word is wanted.
+  const std::string prompt = produce ? sumitsubo::sayPrompt(card.gloss) : std::string();
+  const int promptLines = produce ? static_cast<int>(renderer.wrappedText(TEXT_FONT, prompt.c_str(), w - 24, 3).size()) : 0;
+  const int promptH = produce ? promptLines * renderer.getLineHeight(TEXT_FONT) + renderer.getLineHeight(BODY_FONT) + 30 : 0;
+  const int room = bottom - top - 230 - promptH;  // what the question may take, leaving the answer its share
   int y = top;
   if (!card.sentences.empty()) {
     const auto& s = card.sentences[0];
     y = drawSentence(s, SIDE, y, w, fitFont(s, w, room - 30, colloc), colloc && !back);
-    if (colloc && study.currentIsYoung() && !card.extra.empty()) {  // the hint fades once the card is mature
+    if (colloc && !produce && study.currentIsYoung() && !card.extra.empty()) {  // the hint fades once the card is mature
       const std::string hint = "Hint: " + card.extra;
       const int hw = renderer.getTextWidth(NOTE_FONT, hint.c_str());
       renderer.drawRect(SIDE, y + 4, hw + 20, renderer.getLineHeight(NOTE_FONT) + 10);
@@ -926,9 +971,32 @@ void StudyActivity::drawWordLike(const bool back, const int top, const int botto
                std::to_string(card.sentences.size());
     renderer.drawText(RUBY_FONT, SIDE, y + 4, renderer.truncatedText(RUBY_FONT, where.c_str(), w).c_str());
     y += renderer.getLineHeight(RUBY_FONT) + 4;
-  } else {
+  } else if (!produce) {
     renderer.drawText(WORD_FONT, SIDE, y, card.head.c_str());
     y += renderer.getLineHeight(WORD_FONT);
+  }
+  if (produce) {  // "Say:" and the meaning in a frame, the word's class under it, and the hint when asked for
+    y += 10;
+    const int boxTop = y;
+    renderer.drawText(RUBY_FONT, SIDE + 12, y + 8, "SAY", true, EpdFontFamily::BOLD);
+    const int labelW = renderer.getTextWidth(RUBY_FONT, "SAY", EpdFontFamily::BOLD) + 14;
+    y = drawWrapped(TEXT_FONT, prompt, SIDE + 12 + labelW, y + 6, w - 24 - labelW, 3, true) + 6;
+    renderer.drawRect(SIDE, boxTop, w, y - boxTop, 2, true);
+    y += 6;
+    // One line under the frame, there whether or not it is filled, so that nothing moves when the
+    // hint is asked for or the card is turned: the word's class, then how the answer starts.
+    const int lineH = renderer.getLineHeight(BODY_FONT);
+    int x = SIDE;
+    if (!card.wordClass.empty()) {
+      renderer.drawText(RUBY_FONT, x, y + lineH - renderer.getLineHeight(RUBY_FONT) - 4, card.wordClass.c_str());
+      x += renderer.getTextWidth(RUBY_FONT, card.wordClass.c_str()) + 24;
+    }
+    if (kanaHint && !back) {
+      renderer.drawText(RUBY_FONT, x, y + lineH - renderer.getLineHeight(RUBY_FONT) - 4, "starts with");
+      x += renderer.getTextWidth(RUBY_FONT, "starts with") + 10;
+      renderer.drawText(BODY_FONT, x, y, sumitsubo::firstChar(card.reading.empty() ? card.head : card.reading).c_str(), true, EpdFontFamily::BOLD);
+    }
+    y += lineH + 2;
   }
   // The answer area starts under the question, at the same place before and after it is shown.
   const int answerTop = std::max(top + 200, y + 12);
@@ -936,6 +1004,10 @@ void StudyActivity::drawWordLike(const bool back, const int top, const int botto
   if (!back) return;
   y = answerTop + 16;
   y = drawHeadline(y, w);
+  y = drawFamily(y, w);
+  if (produce && !card.extra.empty()) {  // other words that answer the same prompt: not a miss
+    y = drawWrapped(NOTE_FONT, "Also: " + card.extra, SIDE, y, w, 2) + 8;
+  }
   bool cut = false;
   drawSenses(card.gloss, SIDE, y, w, bottom - 24, cut);
   if (cut) {
@@ -1042,6 +1114,7 @@ bool StudyActivity::drawKanjiAnswer(int y, const int bottom, const int maxLines)
   }
   y += renderer.getLineHeight(WORD_FONT) + 4;
   y = drawReadings(y, w);
+  y = drawFamily(y, w);
   y = meaning(card.gloss, SIDE, y, w) + 8;
   bool first = true;
   const int headH = renderer.getLineHeight(BODY_FONT);

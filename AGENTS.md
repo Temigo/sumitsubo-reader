@@ -1159,6 +1159,16 @@ Rules that follow from this:
   first press of a burst, so quick column presses were abandoned early); a move made from a
   provisional cursor carries its own direction; and a cursor left provisional by an abandoned move
   becomes its word once the scan gets there. Worth offering upstream.
+- "Say it" cards (`Kind::Produce`, code `P`, from desktop 0.16.0) ask for a word from its meaning.
+  They have their own state like any card, and share their word card's item, so the rule of one
+  card per item per day keeps the two apart. The deck lists them after every word card, and the
+  pass in `Study::scan` leaves one out for the day when its word's reading card is due or was
+  reviewed (a bit per item, `readToday`): decided in the pass, not in `choose`, so that the count
+  a session announces is the count it has. The marks `say` and `unsay` in the log are for the
+  desktop, which makes or removes the card at the next sync; on a word card they only set a flag
+  (`ST_SAY`, `ST_UNSAY`, for lines the deck does not yet answer for), on a "say it" card `unsay`
+  suspends it. The deck format did not change for this: an older reader takes kind 5 as unknown
+  and leaves those cards out, and a newer reader reads an older deck.
 - Touch: these screens are hand-drawn for six buttons, and `Touch.h` (`TapZones`) lets them say
   where they can be tapped while they draw: a footer label is its button, a row or key is itself.
   The loop turns a tap into the same `shortPress`/`longPress` the buttons give, so there is one

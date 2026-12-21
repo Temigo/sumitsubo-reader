@@ -24,6 +24,7 @@ Kind kindOf(const std::string& c) {
   if (c == "C") return Kind::Colloc;
   if (c == "X") return Kind::Contrast;
   if (c == "L") return Kind::Listen;
+  if (c == "P") return Kind::Produce;
   return Kind::Unknown;
 }
 
@@ -74,6 +75,42 @@ Sentence parseSentence(const std::string& packed, const bool withSource) {
   return s;
 }
 
+std::string sayPrompt(const std::string& gloss) {
+  std::string out;
+  size_t start = 0;
+  for (int sense = 0; sense < 2 && start <= gloss.size(); ++sense) {
+    const size_t bar = gloss.find(" | ", start);
+    const std::string one = gloss.substr(start, bar == std::string::npos ? std::string::npos : bar - start);
+    std::string kept;
+    size_t at = 0;
+    for (int n = 0; n < 3 && at <= one.size(); ++n) {
+      const size_t semi = one.find(';', at);
+      std::string term = one.substr(at, semi == std::string::npos ? std::string::npos : semi - at);
+      const size_t a = term.find_first_not_of(' '), b = term.find_last_not_of(' ');
+      if (a != std::string::npos) {
+        if (!kept.empty()) kept += "; ";
+        kept += term.substr(a, b - a + 1);
+      }
+      if (semi == std::string::npos) break;
+      at = semi + 1;
+    }
+    if (!kept.empty()) {
+      if (!out.empty()) out += " / ";
+      out += kept;
+    }
+    if (bar == std::string::npos) break;
+    start = bar + 3;
+  }
+  return out;
+}
+
+std::string firstChar(const std::string& s) {
+  if (s.empty()) return s;
+  const auto c = static_cast<unsigned char>(s[0]);
+  const size_t n = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
+  return s.substr(0, n);
+}
+
 bool parseCard(const std::string& line, Card& out) {
   const auto col = split(line, '\t');
   if (col.size() < 12) return false;
@@ -90,15 +127,19 @@ bool parseCard(const std::string& line, Card& out) {
     out.ons = part(0);
     out.kuns = part(1);
     out.strokes = std::atoi(part(2).c_str());
+    out.family = part(3);
   } else {
     out.wordClass = part(0);
     out.kinds = part(1);
+    out.family = part(2);
   }
+  out.say = col.size() > 12 && col[12].find('s') != std::string::npos;
   const auto items = col[9].empty() ? std::vector<std::string>{} : split(col[9], '\x1f');
   switch (out.kind) {
     case Kind::Word:
     case Kind::Colloc:
     case Kind::Listen:
+    case Kind::Produce:
       for (const auto& it : items) {
         Sentence s = parseSentence(it, true);
         if (!s.empty()) out.sentences.push_back(std::move(s));

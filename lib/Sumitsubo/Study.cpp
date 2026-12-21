@@ -17,6 +17,7 @@ constexpr uint32_t INDEX_HEAD = 20, INDEX_REC = 56;
 constexpr uint32_t STATE_HEAD = 64, STATE_REC = 32;
 constexpr uint8_t FX_SEEDED = 1, FX_FIRST = 2;                               // Fixed::flags
 constexpr uint8_t ST_SUSPENDED = 1, ST_TOUCHED = 2, ST_RECENT = 4, ST_STARTED = 8;  // State::flags
+constexpr uint8_t ST_SAY = 16, ST_UNSAY = 32;  // marked as a word to say, or no longer, since the last sync
 // RECENT: changed by a line of the log the deck does not answer for yet (a review since the sync).
 // STARTED: its first review was such a line.
 
@@ -99,7 +100,7 @@ struct Study::Scan {
   bool live = false;  // also collect what the reader is told
   std::vector<Entry> due, fresh;
   std::vector<int32_t> taken;  // items reviewed today
-  int dueTotal = 0, byKind[5] = {0, 0, 0, 0, 0};
+  int dueTotal = 0, byKind[KINDS] = {0, 0, 0, 0, 0, 0};
   std::vector<uint64_t> started, mature;
 };
 
@@ -353,6 +354,12 @@ void Study::event(State& st, const Fixed& fx, const std::vector<std::string>& c,
     lastLogDay = std::max(lastLogDay, day);
   } else if (c[2] == "suspend") {
     st.flags |= ST_SUSPENDED;
+  } else if (c[2] == "say") {
+    // Like a mark on a sentence: once the desktop has read it, the deck itself says so.
+    if (line >= static_cast<uint32_t>(seenLines)) st.flags = static_cast<uint8_t>((st.flags | ST_SAY) & ~ST_UNSAY);
+  } else if (c[2] == "unsay") {
+    if (fx.kind == static_cast<uint8_t>(Kind::Produce)) st.flags |= ST_SUSPENDED;  // the card itself goes
+    else if (line >= static_cast<uint32_t>(seenLines)) st.flags = static_cast<uint8_t>((st.flags | ST_UNSAY) & ~ST_SAY);
   } else if (c[2] == "bad" && c.size() >= 4) {
     // A mark names a sentence by its place on the card. Once the desktop has read the mark, the
     // deck no longer has that sentence, so the mark must not fall on the one now in its place.
@@ -476,6 +483,10 @@ bool Study::scan(Scan& s) {
   const bool needMet = cfg.contrastWhen == "all" || cfg.contrastWhen == "most" || cfg.contrastWhen == "one";
   const size_t metBytes = needMet ? std::min<size_t>(MET_BYTES, maxItem / 8 + 1) : 0;
   std::vector<uint8_t> met(metBytes, 0);
+  // A bit per word whose reading card is due or was reviewed today. Its "say it" card, which the
+  // deck lists after every word card, is then left for another day: the reading card shows the
+  // answer. Decided here, in the pass, so that what a session is said to hold is what it holds.
+  std::vector<uint8_t> readToday(std::min<size_t>(MET_BYTES, maxItem / 8 + 1), 0);
   std::vector<int32_t> mixed;
   const int filterSlot = s.source == ALL_SOURCES ? -1 : slotOf(s.source);
   // The cards kept are the best so far: the longest overdue, and the first to be introduced.
@@ -509,7 +520,7 @@ bool Study::scan(Scan& s) {
     if (!index.take(&fx, sizeof fx) || !state.take(&st, sizeof st)) return false;
     if (fx.occCount && !occ.take(pairs.get(), fx.occCount * 4u)) return false;
     if (fx.memberCount && !occ.take(members.get(), fx.memberCount * 4u)) return false;
-    const Kind kind = fx.kind <= static_cast<uint8_t>(Kind::Listen) ? static_cast<Kind>(fx.kind) : Kind::Unknown;
+    const Kind kind = fx.kind <= static_cast<uint8_t>(Kind::Produce) ? static_cast<Kind>(fx.kind) : Kind::Unknown;
     const bool seeded = fx.flags & FX_SEEDED, isNew = st.mem.isNew();
     if (st.startedDay == today && !seeded) ++startedToday;  // new cards begun today count against today's number
     if (st.flags & ST_STARTED) ++startedSince;
@@ -557,6 +568,12 @@ bool Study::scan(Scan& s) {
       if (st.mem.dueDay - st.mem.lastDay >= MATURE_DAYS && s.mature.size() < LIVE_IDS) s.mature.push_back(fx.id);
     }
     if (!supported) continue;
+    {
+      const auto item = static_cast<uint32_t>(fx.item);
+      if (wordLike && !isNew && (st.mem.dueDay <= today || st.mem.lastDay == today) && item / 8 < readToday.size())
+        readToday[item / 8] |= static_cast<uint8_t>(1u << (item & 7));
+      if (kind == Kind::Produce && item / 8 < readToday.size() && (readToday[item / 8] >> (item & 7) & 1)) continue;
+    }
     if (!isNew && st.mem.dueDay == today + 1) ++dueTomorrow;
     const bool isDue = !isNew && st.mem.dueDay <= today;
     if (isDue) {
@@ -631,7 +648,7 @@ void Study::choose(Scan& s, const int newLimit, std::vector<Entry>& out, Counts&
   }
   s.due.resize(kept);
   c.reviews = s.dueTotal - dropped;
-  for (int k = 0; k < 5; ++k) c.byKind[k] = s.byKind[k];
+  for (int k = 0; k < KINDS; ++k) c.byKind[k] = s.byKind[k];
   more = c.reviews - static_cast<int>(kept);
   for (const auto& e : s.fresh) {
     if (c.fresh >= newLimit) break;
@@ -825,6 +842,12 @@ void Study::stepSentence(const int by) { sentence += by; }
 
 Memory Study::currentMemory() const { return pos >= queue.size() ? Memory{} : entries[queue[pos]].st.mem; }
 
+bool Study::currentSay(const bool deckSays) const {
+  if (pos >= queue.size()) return false;
+  const uint8_t flags = entries[queue[pos]].st.flags;
+  return flags & ST_SAY ? true : flags & ST_UNSAY ? false : deckSays;
+}
+
 bool Study::currentIsYoung() const {
   if (pos >= queue.size()) return false;
   const Memory& m = entries[queue[pos]].st.mem;
@@ -892,7 +915,7 @@ void Study::undo() {
   if (r.st.startedDay == today && last.before.mem.isNew() && startedToday > 0) --startedToday;
   const uint8_t flags = r.st.flags;
   r.st = last.before;
-  r.st.flags = static_cast<uint8_t>((last.before.flags & (ST_SUSPENDED | ST_STARTED)) | (flags & (ST_TOUCHED | ST_RECENT)));
+  r.st.flags = static_cast<uint8_t>((last.before.flags & (ST_SUSPENDED | ST_STARTED)) | (flags & (ST_TOUCHED | ST_RECENT | ST_SAY | ST_UNSAY)));
   touch(r.st, logLine);
   sum = last.sum;
   char buf[128];
@@ -926,7 +949,16 @@ void Study::mark(const Mark m) {
     if (!left) ++pos;  // it was the last one: the card waits, unanswered, for the sync to give it new sentences
     return;  // otherwise the card stays, with its next sentence
   }
-  if (m == Mark::Suspend) {
+  if (m == Mark::Say || (m == Mark::Unsay && r.kind != Kind::Produce)) {  // the card stays: only its word is marked
+    r.st.flags = static_cast<uint8_t>((r.st.flags & ~(ST_SAY | ST_UNSAY)) | (m == Mark::Say ? ST_SAY : ST_UNSAY));
+    log(head + (m == Mark::Say ? "say" : "unsay"));
+    save(r);
+    return;
+  }
+  if (m == Mark::Unsay) {
+    r.st.flags |= ST_SUSPENDED;
+    log(head + "unsay");
+  } else if (m == Mark::Suspend) {
     r.st.flags |= ST_SUSPENDED;
     log(head + "suspend");
   } else {

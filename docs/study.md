@@ -58,7 +58,7 @@ Leave at any time. What you did is saved after every answer.
 | Screen | Buttons |
 | --- | --- |
 | Today | **Confirm** or **Right**: start. **Left**: Sources. Hold **Confirm**: Options. **Back**: Home |
-| Card, front | **Confirm**, **Left** or **Right**: show the answer. **Side Up / Down**: another sentence |
+| Card, front | **Confirm**, **Left** or **Right**: show the answer. **Side Up / Down**: another sentence. On a "say it" card **Left** first gives a hint: the kana the answer starts with |
 | Card, answer | **Right**: Good. **Left**: Again. **Side Up**: Easy. **Side Down**: Hard. **Confirm**: all senses, when the definition did not fit |
 | Card, either side | **Back**: take back the last answer, or leave when there is none to take back. Hold **Back**: bad sentence. Hold **Confirm**: card menu. Hold **Side Down**: hide or show the button hints |
 | All senses | **Right** or **Side Down**: more. **Left** or **Side Up**: back to the first. **Confirm** or **Back**: the card |
@@ -85,7 +85,7 @@ Down here), so the rest is touch:
 
 - **The labels along the foot are the buttons.** Tap **Again**, **Good**, **Sources**, **Leave**.
   The hints above them work the same way: tap **Easy**, **Hard** or **bad sentence**.
-- **Tap a card** to show its answer.
+- **Tap a card** to show its answer. On a "say it" card, tap **Hint** for the kana it starts with.
 - **Menu** and **Options** are a tap, since Confirm is also the power button there and cannot be held.
 - **Back** is also a swipe in from the left edge.
 - In lists, tap a row. In the Dictionary, tap the kana keys, a word, a part or a kanji directly.
@@ -111,11 +111,39 @@ later, after `sumitsubo setup` has been run once more there.)
 | **Kanji** | A word that uses the kanji, shown large with the kanji marked, and a sentence | That reading of the kanji, and the words of yours that use it |
 | **Collocation** | A sentence with the verb left blank | The verb that goes with that noun |
 | **Contrast** | Two or three items you could mix up: look-alike kanji, same-sounding words, plain and honorific forms | Each one's reading and meaning |
+| **Say it** | A sentence with the word left out, and its meaning in a frame | The word, to be said aloud before you turn the card; other words that would also answer are listed |
 
 A word with several sentences shows a different one each time it comes round; Side Up / Down
 steps through them. The line under the sentence says which source it is from and where.
 
 Listening cards need sound and are not shown on devices without it.
+
+### Words you need to say
+
+Reading a word and saying it are learned apart. For the words you need to say, in a talk for
+instance, there is a second card that asks the other way round: it shows a sentence with the word
+left out and the meaning, and you say the Japanese aloud, then turn the card and judge yourself.
+
+<p align="center">
+  <img src="images/sumitsubo/card-say-front.png" width="230" alt="Say it card, front, with the hint">
+  <img src="images/sumitsubo/card-say-answer.png" width="230" alt="Say it card, answer">
+</p>
+
+- **To ask for one**, open the menu on a word card (hold **Confirm**) and choose **I need to say
+  this**. The card arrives with the next sync, once the word's reading card is under way. Words
+  can also be marked in the desktop program, which marks every word of a talk you will give.
+- **To let one go**, choose **No need to say this** in the menu of the "say it" card, or of the
+  word card.
+- A "say it" card is left for another day when its word's reading card is due: that card would
+  show the answer.
+- The desktop holds these cards back so that only so many are being learned at one time.
+
+### Word families
+
+When a word is built on a block that other words of yours share, the answer names the block and
+the others: under 検出器, "〜器: 体温器 保育器 中継器". New words of one family are introduced close
+together. (Families and "say it" cards need a deck from desktop 0.16.0 or later. An older reader
+shows such a deck as before, without them.)
 
 ## Options
 

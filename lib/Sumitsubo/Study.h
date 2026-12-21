@@ -27,7 +27,7 @@ constexpr int MATURE_DAYS = 21;
 struct Counts {
   int reviews = 0;  // due today
   int fresh = 0;    // new cards that would be introduced today
-  int byKind[5] = {0, 0, 0, 0, 0};  // reviews, by Kind
+  int byKind[KINDS] = {0, 0, 0, 0, 0, 0};  // reviews, by Kind
 };
 struct Summary {
   int cards = 0, again = 0, hard = 0, good = 0, easy = 0, started = 0;
@@ -89,8 +89,13 @@ class Study {
   void answer(Rating rating);
   bool canUndo() const { return hasUndo; }
   void undo();
-  enum class Mark { Suspend, Known, BadSentence };
+  // Say and Unsay: the word of this card is one you need to say, or no longer is. The desktop makes
+  // its "say it" card at the next sync, or takes it away. On a "say it" card Unsay puts the card aside at once.
+  enum class Mark { Suspend, Known, BadSentence, Say, Unsay };
   void mark(Mark m);
+  // Is the current card's word marked as one to say? `deckSays` is what the deck has (Card::say);
+  // a mark made here since the last sync outranks it.
+  bool currentSay(bool deckSays) const;
   bool addNew(int n);  // "more new cards" after the session; false when there are none
   // Notes how far into the log state.bin is, and tells the reader what the reviews changed.
   // Called when a session ends and when Study is left.

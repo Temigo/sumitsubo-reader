@@ -28,6 +28,9 @@ lookup, sentence mining, manga, reading insights. See Matcha's [User Guide](USER
 **Study, a new entry on the Home screen**
 
 - Word, kanji, collocation and contrast cards, each shown in a sentence from your own sources.
+- "Say it" cards for the words you need to say: the sentence with the word left out and its
+  meaning, asking for the Japanese. A word is marked from its card's menu or on the desktop.
+- Words built on one block (反射率, 透過率) are introduced together, and each names its relatives.
 - Scheduling on the device with FSRS, the same model the desktop program uses. No computer or
   network is needed to review.
 - Four answers on the four front buttons (Right is Good, as a page is turned forward), or by tilting.

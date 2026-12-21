@@ -40,6 +40,14 @@ class StudyActivity final : public Activity {
   std::string message;
   int32_t today = 0;
   bool clockTrusted = false, hintsHidden = false, offeredMore = false;
+  bool kanaHint = false;  // on a "say it" card: the first kana of the answer was asked for
+  // The rows of a card's menu, which depend on the card: what each says and what it does.
+  enum class MenuAct { BadSentence, Suspend, Known, Say, Unsay, Leave, Cancel };
+  struct MenuRow {
+    const char* label;
+    MenuAct act;
+  };
+  std::vector<MenuRow> menuRows() const;
   int sourceCursor = 0, menuCursor = 0;
   unsigned long pressedAt[6] = {0, 0, 0, 0, 0, 0};
   mutable sumitsubo::TapZones taps;  // where the screen can be tapped, on a reader with a touch screen
@@ -72,6 +80,7 @@ class StudyActivity final : public Activity {
   void drawCard(bool back) const;
   int drawHeadline(int y, int w) const;
   int drawReadings(int y, int w) const;
+  int drawFamily(int y, int w) const;
   void drawWordLike(bool back, int top, int bottom) const;
   void drawKanji(bool back, int top, int bottom) const;
   bool drawKanjiAnswer(int y, int bottom, int maxLines) const;

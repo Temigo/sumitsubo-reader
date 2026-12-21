@@ -302,7 +302,7 @@ int main(int argc, char** argv) {
   CHECK(st.size() > 100 && c.fresh == st.settings().dailyNew);
 
   // every supported kind parses, and the tested part is marked
-  int kinds[5] = {0, 0, 0, 0, 0}, marked = 0, ruby = 0;
+  int kinds[KINDS] = {0, 0, 0, 0, 0, 0}, marked = 0, ruby = 0, families = 0, toSay = 0;
   store.lines("/sumitsubo/deck/cards.tsv", [&](uint32_t, const std::string& line) {
     Card k;
     if (parseCard(line, k)) {
@@ -314,10 +314,26 @@ int main(int argc, char** argv) {
         }
       if (k.kind == Kind::Kanji) CHECK(!k.words.empty());
       if (k.kind == Kind::Contrast) CHECK(k.members.size() >= 2);
+      families += !k.family.empty();
+      toSay += k.kind == Kind::Word && k.say;
+      if (!k.family.empty()) CHECK(k.family.find(": ") != std::string::npos && k.family.find('\x1f') == std::string::npos);
+      if (k.kind == Kind::Produce) {  // a "say it" card: its word is marked, it has a meaning to ask with, a sentence marks where the word goes
+        CHECK(k.say && !k.head.empty() && !sayPrompt(k.gloss).empty());
+        for (const auto& s : k.sentences) {
+          int targets = 0;
+          for (const auto& r : s.runs) targets += r.target;
+          CHECK(targets >= 1);
+        }
+      }
     }
     return true;
   });
-  std::printf("kinds: %d word, %d kanji, %d collocation, %d contrast; %d marked spans, %d furigana\n", kinds[0], kinds[1], kinds[2], kinds[3], marked, ruby);
+  std::printf("kinds: %d word, %d kanji, %d collocation, %d contrast, %d say it; %d marked spans, %d furigana; %d cards in a family, %d words to say\n", kinds[0],
+              kinds[1], kinds[2], kinds[3], kinds[5], marked, ruby, families, toSay);
+  CHECK(toSay >= kinds[5]);  // every "say it" card's word is marked on its word card too (a collocation has none)
+  CHECK(sayPrompt("proofreading; correction of press | calibration | third") == "proofreading; correction of press / calibration");
+  CHECK(sayPrompt("a; b; c; d") == "a; b; c" && sayPrompt("") == "" && sayPrompt("to think, feel, etc.") == "to think, feel, etc.");
+  CHECK(firstChar("けんしゅつ") == "け" && firstChar("abc") == "a" && firstChar("") == "");
   CHECK(kinds[0] > 50 && kinds[1] > 50 && kinds[3] > 5 && marked > 50 && ruby > 0);
 
   // a session: Good for most, Again for every fifth, one undo
@@ -551,6 +567,65 @@ int main(int argc, char** argv) {
     } else {
       std::printf("no book in this deck: the book checks were skipped\n");
     }
+  }
+  // Words to say. A word card's word can be marked and the mark taken back; the card stays. A
+  // "say it" card can only be let go, and then it is gone for good.
+  {
+    fs::remove_all(card + "/sumitsubo/log");
+    auto logText = [&] {
+      std::string t;
+      store.read("/sumitsubo/log/events.csv", t);
+      return t;
+    };
+    Study say(store);
+    CHECK(say.load(day));
+    say.start();
+    Card k;
+    bool word = false, produce = false;
+    std::string wordId, sayId;
+    for (int n = 0; n < 200 && say.current(k) && !(word && (produce || !kinds[5])); ++n) {
+      if (k.kind == Kind::Word && !word) {
+        word = true;
+        wordId = k.id;
+        const bool was = say.currentSay(k.say);
+        CHECK(was == k.say);
+        say.mark(was ? Study::Mark::Unsay : Study::Mark::Say);
+        Card same;
+        CHECK(say.current(same) && same.id == k.id && say.currentSay(same.say) == !was);   // the card stays, and knows
+        CHECK(logText().find("," + k.id + (was ? ",unsay" : ",say") + "\n") != std::string::npos);
+        say.mark(was ? Study::Mark::Say : Study::Mark::Unsay);                             // and back
+        CHECK(say.currentSay(same.say) == was);
+        say.mark(was ? Study::Mark::Unsay : Study::Mark::Say);
+      } else if (k.kind == Kind::Produce && !produce) {
+        produce = true;
+        sayId = k.id;
+        CHECK(say.currentSay(k.say));
+        say.mark(Study::Mark::Unsay);
+        Card next;
+        CHECK(!say.current(next) || next.id != k.id);                                      // it left
+        CHECK(logText().find("," + k.id + ",unsay\n") != std::string::npos);
+        continue;
+      }
+      say.answer(Rating::Good);
+    }
+    CHECK(word);
+    if (kinds[5]) CHECK(produce);
+    else std::printf("no \"say it\" card in this deck: those checks were skipped\n");
+    const uint64_t before = say.digest();
+    say.checkpoint();
+    // from the log alone, the same: the word still marked, the "say it" card still gone
+    fs::remove(card + "/sumitsubo/log/state.bin");
+    Study again(store);
+    CHECK(again.load(day) && again.digest() == before);
+    again.start();
+    bool sawSay = false;
+    for (int n = 0; n < 400 && again.current(k); ++n) {
+      sawSay |= k.id == sayId;
+      again.answer(Rating::Good);
+    }
+    CHECK(!sawSay);
+    std::printf("say: marked on %s%s\n", wordId.c_str(), produce ? (", let go of " + sayId).c_str() : "");
+    fs::remove_all(card + "/sumitsubo/log");
   }
   std::printf(failures ? "%d FAILED\n" : "all passed\n", failures);
   return failures != 0;
