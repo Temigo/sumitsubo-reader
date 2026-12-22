@@ -320,6 +320,10 @@ void SettingsActivity::rebuildSettings() {
   }
 
   addAction(SettingsSection::Insights, StrId::STR_SYNC_STATS, SettingAction::SyncStats);
+  if (UITheme::hasTodayHome()) {  // Sumitsubo: off the Today home's front page, so reached from here
+    addAction(SettingsSection::Connectivity, StrId::STR_BROWSE_FILES, SettingAction::BrowseFiles);
+    addAction(SettingsSection::Connectivity, StrId::STR_FILE_TRANSFER, SettingAction::FileTransfer);
+  }
   addAction(SettingsSection::Connectivity, StrId::STR_WIFI_NETWORKS, SettingAction::Network);
   if (bleturner::status().compiledIn) {
     addAction(SettingsSection::Connectivity, StrId::STR_BT_PAGE_TURNER, SettingAction::Bluetooth);
@@ -509,6 +513,12 @@ void SettingsActivity::toggleSelectedSetting() {
       } else {
         LOG_ERR("SETTINGS", "OOM: HyphenationLanguagesActivity");
       }
+      return;
+    case SettingAction::BrowseFiles:  // Sumitsubo
+      activityManager.goToFileBrowser();
+      return;
+    case SettingAction::FileTransfer:  // Sumitsubo
+      activityManager.goToFileTransfer();
       return;
     case SettingAction::Plugins:
       // A switch row: flips in place.

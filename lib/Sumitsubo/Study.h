@@ -28,6 +28,14 @@ struct Counts {
   int reviews = 0;  // due today
   int fresh = 0;    // new cards that would be introduced today
   int byKind[KINDS] = {};  // reviews, by Kind
+  int freshByKind[KINDS] = {};  // the new cards, by Kind
+};
+// What the coming days hold if nothing is studied meanwhile: for the Home screen, which shows the
+// day's cards without reading the deck (see Home.h).
+constexpr int AHEAD_DAYS = 6;
+struct Ahead {
+  int later[AHEAD_DAYS] = {};  // reviews that fall due 1, 2, ... days from today
+  int newWaiting = 0;          // new cards beyond the ones counted for today
 };
 struct Summary {
   int cards = 0, again = 0, hard = 0, good = 0, easy = 0, started = 0;
@@ -70,6 +78,7 @@ class Study {
   enum class Group { Tag, Series };
   std::vector<SourceStats> groups(Group by);
   Totals totals();
+  Ahead ahead();
 
   // A session over everything, or over the cards whose word occurs in one source.
   void start(int source = ALL_SOURCES);
@@ -180,6 +189,7 @@ class Study {
   // What the last pass over the whole deck found; `upToDate` says it still holds.
   bool upToDate = false;
   Counts all;
+  Ahead next;
   Totals tot;
   int dueTomorrow = 0;
   std::vector<PerSource> per;

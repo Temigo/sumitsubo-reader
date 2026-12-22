@@ -12,6 +12,7 @@
 #include <unordered_map>
 
 #include "Grammar.h"
+#include "Home.h"
 #include "Marks.h"
 #include "Study.h"
 #include "Lookup.h"
@@ -674,6 +675,92 @@ int main(int argc, char** argv) {
     CHECK(fresh.pending() == 3);
     CHECK(store.write("/sumitsubo/deck/deck.ini", kept));
     store.remove(MARKS_FILE);
+  }
+  // What Home shows of Study, from the small file Study leaves and never from the deck: exact on
+  // the day it was written, worked out for the days after, nothing beyond those; the run of days
+  // studied, carried from day to day and broken by a day without a review; the pace of the cards.
+  {
+    fs::remove_all(card + "/sumitsubo/log");
+    HomeSummary none;
+    CHECK(!none.load(store) && !none.on(day).known && none.on(day).streak == 0);
+    Study h(store);
+    CHECK(h.load(day));
+    const Counts c = h.counts();
+    const Ahead a = h.ahead();
+    int kindsSum = 0;
+    for (int k = 0; k < KINDS; ++k) kindsSum += c.byKind[k] + c.freshByKind[k];
+    CHECK(kindsSum == c.reviews + c.fresh && a.newWaiting >= 0);
+    HomeSummary::note(store, day, c, a, h.settings().dailyNew, h.lastReviewDay(), 0, 0);
+    HomeSummary s;
+    CHECK(s.load(store) && s.day == day && s.reviews == c.reviews && s.fresh == c.fresh && s.streak == 0 && s.secsPerCard == 0);
+    const auto today = s.on(day);
+    CHECK(today.known && today.exact && today.due == c.reviews && today.fresh == c.fresh && today.streak == 0);
+    CHECK(today.minutes == ((c.reviews + c.fresh) * DEFAULT_SECS_PER_CARD + 59) / 60);
+    int shown = 0;
+    for (int k = 0; k < KINDS; ++k) shown += today.kinds[k];
+    CHECK(shown == c.reviews + c.fresh);
+    // The days after, with nothing studied: the reviews that fall due are added, the new cards are a day's worth.
+    int due = c.reviews;
+    for (int d = 1; d <= AHEAD_DAYS; ++d) {
+      due += a.later[d - 1];
+      const auto v = s.on(day + d);
+      CHECK(v.known && !v.exact && v.due == due && v.fresh == std::min(h.settings().dailyNew, c.fresh + a.newWaiting));
+      Study then(store);  // and that is what Study itself counts on that day
+      CHECK(then.load(day + d));
+      CHECK(then.counts().reviews == v.due);
+    }
+    CHECK(!s.on(day + AHEAD_DAYS + 1).known);
+    CHECK(s.on(day - 3).known && s.on(day - 3).exact);  // a clock that fell behind: the file's own day
+    // Studying: a review today starts a run of one day; ten cards in fifty seconds are five seconds a card.
+    Study go(store);
+    CHECK(go.load(day));
+    go.start();
+    Card k;
+    int answered = 0;
+    while (answered < 10 && go.current(k)) {
+      go.answer(Rating::Good);
+      ++answered;
+    }
+    go.checkpoint();
+    if (answered == 10) {
+      HomeSummary::note(store, day, go.counts(), go.ahead(), go.settings().dailyNew, go.lastReviewDay(), 50, answered);
+      CHECK(s.load(store) && s.streak == 1 && s.lastStudyDay == day && s.secsPerCard == 5);
+      CHECK(s.on(day).streak == 1 && s.on(day + 1).streak == 1 && s.on(day + 2).streak == 0);
+      CHECK(s.reviews + s.fresh == c.reviews + c.fresh - answered || go.counts().reviews + go.counts().fresh == s.reviews + s.fresh);
+      // The next day, studied again: two days in a row. Two cards say too little about the pace to change it.
+      Study next(store);
+      CHECK(next.load(day + 1));
+      next.start();
+      CHECK(next.current(k));
+      next.answer(Rating::Good);
+      next.checkpoint();
+      HomeSummary::note(store, day + 1, next.counts(), next.ahead(), next.settings().dailyNew, next.lastReviewDay(), 300, 1);
+      CHECK(s.load(store) && s.streak == 2 && s.lastStudyDay == day + 1 && s.secsPerCard == 5);
+      // Three days on, a day was missed: the run starts again at one.
+      Study later(store);
+      CHECK(later.load(day + 4));
+      later.start();
+      CHECK(later.current(k));
+      later.answer(Rating::Good);
+      later.checkpoint();
+      HomeSummary::note(store, day + 4, later.counts(), later.ahead(), later.settings().dailyNew, later.lastReviewDay(), 200, 10);
+      CHECK(s.load(store) && s.streak == 1 && s.secsPerCard == (5 * 2 + 20 + 1) / 3);
+      // Without the file, the run is read from the log: its last day, and one day (day + 1 was three days before).
+      store.remove(HOME_FILE);
+      HomeSummary::note(store, day + 4, later.counts(), later.ahead(), later.settings().dailyNew, later.lastReviewDay(), 0, 0);
+      CHECK(s.load(store) && s.lastStudyDay == day + 4 && s.streak == 1);
+    }
+    std::printf("home: %d due, %d new today; %d reviews fall due in the next %d days\n", c.reviews, c.fresh, due - c.reviews, AHEAD_DAYS);
+    // How much of a book can be read, from the desktop's list alone.
+    std::string books;
+    if (store.read(BOOKS_FILE, books) && !books.empty()) {
+      const auto first = split(books.substr(0, books.find('\n')), '\t');
+      CHECK(first.size() >= 3);
+      const int pct = bookReadable(store, "/Books/" + first[0]);
+      CHECK(pct == (std::atoi(first[2].c_str()) + 5) / 10 && pct >= 0 && pct <= 100);
+    }
+    CHECK(bookReadable(store, "/Books/no such book.epub") == -1);
+    CHECK(dayOf(0) == 0 || dayOf(0) == -1 || dayOf(0) == 1);  // the first day, in any time zone
   }
   // Words to say. A word card's word can be marked and the mark taken back; the card stays. A
   // "say it" card can only be let go, and then it is gone for good.

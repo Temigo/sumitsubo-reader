@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "Grammar.h"
+#include "Home.h"
 #include "Marks.h"
 #include "SdStore.h"
 #include "Touch.h"
@@ -59,6 +60,13 @@ class StudyActivity final : public Activity {
   void drawMark(int x, int y, int w, int h, int scale) const;
   void drawOptions() const;
   SdStore store;
+  // For the Home screen (lib/Sumitsubo/Home.h): the day's figures are left in a small file each
+  // time they change, with how long the cards answered since took.
+  uint32_t cardShownAt = 0, paceMs = 0;
+  int paceCards = 0;
+  int notedReviews = -1, notedFresh = -1;
+  int32_t notedDay = 0;
+  void noteHome();
   sumitsubo::Study study;
   sumitsubo::Card card;
   Screen screen = Screen::Message;

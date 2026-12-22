@@ -1176,6 +1176,22 @@ Rules that follow from this:
   the Sources page by holding Confirm. A set phrase to say is an ordinary `P` card whose head is a
   phrase, so `drawHeadline` wraps a head too wide for the large type. A reader from before this
   takes kind 6 as unknown and leaves those cards out.
+- The Today home (`UI_THEME::TODAY`, the default for new settings; Lyra's theme for every other
+  screen). `HomeActivity` keeps a `TodayHome` (activities/home/TodayHome.*) in place of the cover
+  tile and menu: its selector space is Study, the book (when there is one), then four tiles, and
+  the generic next/previous ring walks it. It must never read the deck: a pass over 12,000 cards
+  takes Study a moment and Home has none. Study leaves its figures in
+  `/sumitsubo/log/home.ini` (`HomeSummary`, lib/Sumitsubo/Home.*) whenever they change
+  (`StudyActivity::noteHome`, also on leaving mid-session), with the reviews falling due on each
+  of the next `AHEAD_DAYS` days (`Study::ahead()`), so that Home can show a later day's count
+  without Study having been opened; `HomeSummary::on(today)` is the only reader of it. The run
+  of days is carried in that file and read from the log once when the file is missing. The
+  chapter comes from the book's cache (`BookMetadataCache`), loaded once in `TodayHome::load` and
+  dropped. The cover is drawn from the card once and kept with Home's existing region snapshot
+  (about 9 KB); the selection is an inversion inside the card's outline, undone over the cover.
+  The readable figure is `bookReadable()` over `books.tsv`. Both Library scanners skip the
+  `/sumitsubo` folder (`LibraryBuilder` and `CoverLibraryActivity::scanDirectoryEntry`): only the
+  first did before, so a `.txt` under it was listed as a book.
 - Asking for cards on the reader (from desktop 0.19.0). The reader never makes a card: it appends
   a line to `/sumitsubo/log/marks.csv` (`day,g|p,id,1|0`; `lib/Sumitsubo/Marks.*`) and the desktop
   acts on it at the next sync, then writes `marks_lines` into `deck.ini`. Lines past that count

@@ -8,6 +8,7 @@
 #include "RecentBook.h"
 #include "RecentBooksStore.h"
 #include "activities/Activity.h"
+#include "TodayHome.h"
 #include "components/CoverGridHomeUi.h"
 #include "components/CoverWorker.h"
 #include "components/HomeTabBar.h"
@@ -18,6 +19,12 @@ struct Rect;
 
 class HomeActivity final : public Activity {
   std::unique_ptr<CoverGridHomeUi> coverGridUi;
+  // Sumitsubo: the Today layout, in place of the cover tile and the menu. Its selector space is
+  // its own: Study, the book (when there is one), then the four tiles.
+  std::unique_ptr<TodayHome> todayHome;
+  std::string todayCjkText;  // the author and chapter title, for the UI's CJK glyphs
+  void activateToday();
+  static TodayHome::Slot todaySlotFor(HomeMenuItem item);
   ButtonNavigator buttonNavigator;
   int selectorIndex = 0;
   // True once the cover scan has walked every recent book. Reset when the slot height changes.

@@ -42,6 +42,7 @@ constexpr unsigned long LONG_PRESS_MS = 1000;
 }  // namespace
 
 int HomeActivity::getMenuItemCount() const {
+  if (todayHome) return todayHome->count();
   // The cover grid's band is the six-entry tab bar (Home included, and no OPDS), not the classic
   // home menu, so its selector space is books followed by exactly those six.
   int count = coverGridUi ? HomeTabBar::count() : 7;  // Study and Dictionary (Sumitsubo), Library, Browse Files, File Transfer, Insights, Settings
@@ -313,6 +314,7 @@ void HomeActivity::applyCoverResult() {
 // The size the cards actually resolve their thumb paths at. 0 while the grid's first pass has
 // not measured a slot yet, which suppresses generation until it has.
 int HomeActivity::coverTargetHeight() const {
+  if (todayHome) return TodayHome::coverHeight(renderer);
   if (!coverGridUi) return UITheme::getInstance().getMetrics().homeCoverHeight;
   return coverGridUi->thumbHeightMeasured() ? coverGridUi->thumbHeightFor() : 0;
 }
@@ -341,8 +343,16 @@ void HomeActivity::onEnter() {
     coverGridUi = makeUniqueNoThrow<CoverGridHomeUi>(renderer);
     if (!coverGridUi) LOG_ERR("HOME", "OOM: cover grid UI; using standard home");
   }
-  loadRecentBooks(coverGridUi ? CoverGridHomeUi::MAX_BOOKS : metrics.homeRecentBooksCount);
+  if (UITheme::hasTodayHome()) {
+    todayHome = makeUniqueNoThrow<TodayHome>();
+    if (!todayHome) LOG_ERR("HOME", "OOM: today home; using standard home");
+  }
+  loadRecentBooks(coverGridUi ? CoverGridHomeUi::MAX_BOOKS : todayHome ? 1 : metrics.homeRecentBooksCount);
   hasContinueReading = !recentBooks.empty();
+  if (todayHome) {
+    todayHome->load(recentBooks, currentBookProgress);
+    todayCjkText = (recentBooks.empty() ? std::string() : recentBooks[0].author) + todayHome->extraText();
+  }
   if (coverGridUi) {
     fillCoverGridFromLibrary();
     resolveGridCoverPaths();
@@ -352,8 +362,13 @@ void HomeActivity::onEnter() {
   // nothing.
   sdFontSystem.setUiCjkNeededForBooks(
       renderer, recentBooks, [](const auto& book) { return book.title.c_str(); },
-      [](const auto& book) { return book.author.c_str(); });
+      [this](const auto& book) { return todayHome ? todayCjkText.c_str() : book.author.c_str(); });
   if (coverGridUi) coverGridUi->begin(recentBooks, hasOpdsServers, hasContinueReading);
+  if (todayHome) {
+    selectorIndex = todayHome->indexOf(todaySlotFor(initialMenuItem));
+    requestUpdate();
+    return;
+  }
 
   const auto base = static_cast<int>(recentBooks.size());
   selectorIndex =
@@ -371,6 +386,7 @@ void HomeActivity::onExit() {
   Activity::onExit();
 
   coverGridUi.reset();
+  todayHome.reset();
 
   // Free the stored cover buffer if any
   freeCoverBuffer();
@@ -532,6 +548,21 @@ void HomeActivity::loop() {
     }
   }
 
+  if (todayHome) {
+    int tx = 0, ty = 0;
+    if (mappedInput.hasTouch() && mappedInput.wasScreenTapped(tx, ty)) {
+      const int touched = todayHome->hit(tx, ty);
+      if (touched >= 0) {
+        selectorIndex = touched;
+        haptic_feedback::touchAction();
+        activateToday();
+      }
+      return;
+    }
+    if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) activateToday();
+    return;
+  }
+
   if (coverGridUi) {
     // Long press on a cover opens that book's stats -- the Library grid's gesture, same screen.
     if (showBookOptions(coverGridUi->takeLongPressedBook())) return;
@@ -678,7 +709,7 @@ void HomeActivity::render(RenderLock&&) {
   // book title) and the cover tile -- whose glyph/cover reloads dominate a full render -- stay
   // untouched in the framebuffer. Moves that involve the cover-tile selection fall through.
   const int menuStart = metrics.homeContinueReadingInMenu ? 0 : static_cast<int>(recentBooks.size());
-  if (!scrubbing && lastRenderValid && selectorIndex != lastSelectorIndex && selectorIndex >= menuStart &&
+  if (!todayHome && !scrubbing && lastRenderValid && selectorIndex != lastSelectorIndex && selectorIndex >= menuStart &&
       lastSelectorIndex >= menuStart) {
     renderer.fillRect(menuRect.x, menuRect.y, menuRect.width, menuRect.height, false);
     GUI.drawButtonMenu(
@@ -713,6 +744,34 @@ void HomeActivity::render(RenderLock&&) {
     renderer.displayBuffer(cleanInitialRefresh && !firstRenderDone ? HalDisplay::HALF_REFRESH
                                                                    : HalDisplay::FAST_REFRESH);
     firstRenderDone = true;
+    return;
+  }
+  if (todayHome) {
+    if (coverBufferStored && coverBufferInverted != display.isInverted()) {
+      freeCoverBuffer();
+      coverBufferStored = false;
+      coverRendered = false;
+    }
+    GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.homeTopPadding - metrics.topPadding}, nullptr, nullptr, false);
+    // The cover is read from the card once and kept: moving the selection redraws the rest only.
+    const bool restored = coverRendered && coverBufferStored && restoreCoverBuffer();
+    const bool fromCard = todayHome->draw(renderer, metrics.homeTopPadding, pageHeight - metrics.buttonHintsHeight - 10, selectorIndex, restored);
+    if (fromCard) {
+      coverRectX = todayHome->coverX;
+      coverRectY = todayHome->coverY;
+      coverRectW = todayHome->coverW;
+      coverRectH = todayHome->coverH;
+      coverBufferStored = storeCoverBuffer();
+      coverRendered = coverBufferStored;
+    }
+    const auto slot = todayHome->slotAt(selectorIndex);
+    const auto labels = mappedInput.mapLabels(backResumes() ? tr(STR_RESUME) : "", slot == TodayHome::Slot::Study ? "Study" : tr(STR_OPEN),
+                                              tr(STR_DIR_UP), tr(STR_DIR_DOWN));
+    GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+    lastRenderValid = true;
+    lastSelectorIndex = selectorIndex;
+    renderer.displayBuffer(scrubbing ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH);
+    armScrub();
     return;
   }
   // A cover snapshot from the other output polarity holds the other byte form (night mode keeps images pre-inverted so
@@ -759,6 +818,50 @@ void HomeActivity::render(RenderLock&&) {
   // reader leaves its page; only a HALF pass scrubs them, owed until Home is left alone (armScrub).
   renderer.displayBuffer(scrubbing ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH);
   armScrub();
+}
+
+// Sumitsubo: where Home's cursor starts when it is returned to from one of its places. Browse
+// Files and File Transfer are reached through Settings in this layout.
+TodayHome::Slot HomeActivity::todaySlotFor(const HomeMenuItem item) {
+  switch (item) {
+    case HomeMenuItem::LIBRARY:
+      return TodayHome::Slot::Library;
+    case HomeMenuItem::DICTIONARY:
+      return TodayHome::Slot::Dictionary;
+    case HomeMenuItem::READING_STATS:
+      return TodayHome::Slot::Stats;
+    case HomeMenuItem::SETTINGS_MENU:
+    case HomeMenuItem::FILE_BROWSER:
+    case HomeMenuItem::FILE_TRANSFER:
+    case HomeMenuItem::OPDS_BROWSER:
+    case HomeMenuItem::PLUGINS:
+      return TodayHome::Slot::Settings;
+    default:
+      return TodayHome::Slot::Study;
+  }
+}
+
+void HomeActivity::activateToday() {
+  switch (todayHome->slotAt(selectorIndex)) {
+    case TodayHome::Slot::Study:
+      activityManager.replaceActivity(std::make_unique<StudyActivity>(renderer, mappedInput));
+      break;
+    case TodayHome::Slot::Book:
+      if (!recentBooks.empty()) onSelectBook(recentBooks[0].path);
+      break;
+    case TodayHome::Slot::Library:
+      onLibraryOpen();
+      break;
+    case TodayHome::Slot::Dictionary:
+      activityManager.goToDictionary();
+      break;
+    case TodayHome::Slot::Stats:
+      onStatsOpen();
+      break;
+    case TodayHome::Slot::Settings:
+      onSettingsOpen();
+      break;
+  }
 }
 
 void HomeActivity::onFileBrowserOpen() { activityManager.goToFileBrowser(); }

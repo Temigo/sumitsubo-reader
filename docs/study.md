@@ -20,11 +20,34 @@ changes in the reader. Everything else about the device is in Matcha's [User Gui
 2. Flash this firmware (see the [README](../README.md#getting-started)).
 3. With the SD card in a card reader, run `sumitsubo card-setup /path/to/card` once. It puts
    Matcha's Japanese dictionary and fonts on the card (225 MB) and writes your deck.
-4. Put the card in the device and open **Study** on the Home screen. In the Cover Grid layout it
-   is the last tab.
+4. Put the card in the device and open **Study** on the Home screen. In the Today layout it is
+   the card at the top; in the Cover Grid layout it is the last tab.
 
 The first time, Study may ask you to confirm the date. Reviews are scheduled by day, and the
 device only knows the date after it has been on Wi-Fi once.
+
+## The Today home
+
+<p align="center">
+  <img src="images/sumitsubo/home-today.png" width="230" alt="Home: the day's cards, the book being read, four tiles">
+</p>
+
+A new card starts on this Home layout; on a reader set up before it, choose **Today** under
+*Settings, Display, UI Theme*. It shows three things:
+
+- **Today's cards**: how many are due and new, about how long they will take at your own pace,
+  what kinds they are, and how many days in a row you have studied. Confirm opens Study.
+- **The book you are reading**: its cover, the chapter you are in, how far you are, and how much
+  of it you can read as of the last sync. Confirm opens it where you stopped.
+- **Library, Dictionary, Insights, Settings.** Browse Files and File Transfer are under
+  *Settings, Connectivity*.
+
+Left and Right (or the side buttons) move from one to the next; on a touch reader, tap.
+
+The numbers are the ones Study counted the last time it was open. On a later day they are worked
+out from those: the reviews that have fallen due since, and a day's new cards. Then the row under
+the number shows *due* and *new* in place of the kinds, until Study is opened. After a week
+without Study, or before its first session, the card says *Study* and no number.
 
 ## A session
 

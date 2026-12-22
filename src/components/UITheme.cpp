@@ -47,6 +47,8 @@ bool UITheme::supportsCoverGrid() { return true; }
 // cppcheck-suppress knownConditionTrueFalse ; supportsCoverGrid() is a capability hook, true on every board today
 bool UITheme::hasCoverGridHome() { return SETTINGS.uiTheme == CrossPointSettings::COVER_GRID && supportsCoverGrid(); }
 
+bool UITheme::hasTodayHome() { return SETTINGS.uiTheme == CrossPointSettings::TODAY; }
+
 void UITheme::drawCoverGridHome(CoverGridHomeUi& home) { home.renderUi(); }
 
 void UITheme::setTheme(CrossPointSettings::UI_THEME type) {
@@ -60,6 +62,7 @@ void UITheme::setTheme(CrossPointSettings::UI_THEME type) {
       currentMetrics = &BaseMetrics::values;
       break;
     case CrossPointSettings::UI_THEME::COVER_GRID:
+    case CrossPointSettings::UI_THEME::TODAY:  // Sumitsubo: its own home, Lyra for every other screen
     case CrossPointSettings::UI_THEME::LYRA: {
       // The cover home owns its screen-lifetime UI state; other screens retain Lyra styling.
       auto theme = makeUniqueNoThrow<LyraTheme>();

@@ -154,8 +154,22 @@ void StudyActivity::onEnter() {
   requestUpdate();
 }
 
+// Leave the day's figures where Home finds them. Only when they have changed: this runs with
+// every redraw of the pages that show them.
+void StudyActivity::noteHome() {
+  if (notedDay == today && notedReviews == todayCounts.reviews && notedFresh == todayCounts.fresh && !paceCards) return;
+  sumitsubo::HomeSummary::note(store, today, todayCounts, study.ahead(), study.settings().dailyNew, study.lastReviewDay(), paceMs / 1000,
+                               paceCards);
+  notedDay = today;
+  notedReviews = todayCounts.reviews;
+  notedFresh = todayCounts.fresh;
+  paceMs = 0;
+  paceCards = 0;
+}
+
 void StudyActivity::figures() {
   todayCounts = study.counts();
+  noteHome();
   doneSummary = study.summary();
   wordTotals = study.totals();
   sourceRows = study.sources();
@@ -166,6 +180,10 @@ void StudyActivity::figures() {
 void StudyActivity::onExit() {
   sumitsubo::studyWantsTilt = false;
   study.checkpoint();  // the next start reads only what the log gains from here on
+  if (paceCards && study.size()) {  // left in the middle of a session: Home is told what is still to do
+    todayCounts = study.counts();
+    noteHome();
+  }
   sdFontSystem.releaseWordLookupFallback(renderer);
   sdFontSystem.setCjkFallbackNeeded(renderer, CjkScript::None);
   Activity::onExit();
@@ -278,6 +296,7 @@ void StudyActivity::nextCard() {
   kanaHint = false;
   if (study.current(card)) {
     screen = Screen::CardFront;
+    cardShownAt = millis();
   } else {
     screen = Screen::Done;
     study.checkpoint();
@@ -521,6 +540,8 @@ void StudyActivity::loop() {
       else if (shortPress[B_DOWN]) verdict = Rating::Hard;
       else given = false;
       if (given) {
+        paceMs += std::min<uint32_t>(120000, millis() - cardShownAt);  // a card left open is not a slow card
+        ++paceCards;
         study.answer(verdict);
         nextCard();
         redraw = true;

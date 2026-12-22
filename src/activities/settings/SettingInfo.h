@@ -16,6 +16,8 @@ enum class SettingType { TOGGLE, ENUM, ACTION, VALUE, STRING };
 
 enum class SettingAction {
   None,
+  BrowseFiles,   // Sumitsubo: the two places the Today home leaves off its front page
+  FileTransfer,
   RemapFrontButtons,
   CustomiseStatusBar,
   ClockSettings,

@@ -245,7 +245,8 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   };
 
   // UI Theme
-  enum UI_THEME { CLASSIC = 0, LYRA = 1, LYRA_3_COVERS = 2, ROUNDEDRAFF = 3, COVER_GRID = 4 };
+  // TODAY (Sumitsubo): the day's cards, the book you are reading, four tiles; Lyra everywhere else.
+  enum UI_THEME { CLASSIC = 0, LYRA = 1, LYRA_3_COVERS = 2, ROUNDEDRAFF = 3, COVER_GRID = 4, TODAY = 5 };
 
   // Image rendering in EPUB reader. IMAGES_DISPLAY_BW lays images out like
   // IMAGES_DISPLAY but draws them as a B/W dither, so image pages skip the
@@ -526,7 +527,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // UI Theme. Touch boards start on the cover grid: it is a tap-driven home (covers, a bottom
   // tab bar) and there is nothing to drive it with on a board that has only buttons, where Lyra
   // stays the default. Only the default -- a saved choice is never overridden.
-  uint8_t uiTheme = BoardConfig::hasTouch() ? COVER_GRID : LYRA;
+  uint8_t uiTheme = TODAY;  // Sumitsubo: the Today home for a new card; a saved choice is kept
   // Sunlight fading compensation
   uint8_t fadingFix = 0;
   // The fading fix compensates the X4/X3 grayscale waveforms; other boards never get it.

@@ -101,6 +101,8 @@ struct Study::Scan {
   std::vector<Entry> due, fresh;
   std::vector<int32_t> taken;  // items reviewed today
   int dueTotal = 0, byKind[KINDS] = {};
+  int freshTotal = 0;  // new cards that could be introduced, however many are kept
+  int later[AHEAD_DAYS] = {};
   std::vector<uint64_t> started, mature;
 };
 
@@ -575,6 +577,7 @@ bool Study::scan(Scan& s) {
       if (kind == Kind::Produce && item / 8 < readToday.size() && (readToday[item / 8] >> (item & 7) & 1)) continue;
     }
     if (!isNew && st.mem.dueDay == today + 1) ++dueTomorrow;
+    if (!isNew && st.mem.dueDay > today && st.mem.dueDay <= today + AHEAD_DAYS) ++s.later[st.mem.dueDay - today - 1];
     const bool isDue = !isNew && st.mem.dueDay <= today;
     if (isDue) {
       for (size_t slot = 0; slot < per.size() && slot < 32; ++slot)
@@ -614,6 +617,7 @@ bool Study::scan(Scan& s) {
       ++s.byKind[static_cast<int>(kind)];
       keep(s.due, SESSION_DUE, e, dueLess);
     } else {
+      ++s.freshTotal;
       keep(s.fresh, s.newCap, e, newLess);
     }
   }
@@ -658,6 +662,7 @@ void Study::choose(Scan& s, const int newLimit, std::vector<Entry>& out, Counts&
     }
     s.due.push_back(e);  // room for these was set aside by the pass
     ++c.fresh;
+    ++c.freshByKind[static_cast<int>(e.kind)];
   }
   std::vector<Entry>().swap(s.fresh);
   out.swap(s.due);
@@ -672,8 +677,11 @@ void Study::refresh() {
   ready.clear();
   all = Counts{};
   readyMore = 0;
+  next = Ahead{};
   if (!scan(s)) return;
   choose(s, std::min<int>(SESSION_NEW, std::max(0, cfg.dailyNew - startedToday)), ready, all, readyMore);
+  for (int d = 0; d < AHEAD_DAYS; ++d) next.later[d] = s.later[d];
+  next.newWaiting = std::max(0, s.freshTotal - all.fresh);
   for (const auto& e : ready) {
     if (!e.st.mem.isNew()) continue;
     for (size_t slot = 0; slot < per.size() && slot < 32; ++slot)
@@ -699,6 +707,11 @@ Counts Study::counts(const int source) {
   upToDate = false;  // the pass counted this source's new cards, not everyone's
   ready.clear();
   return c;
+}
+
+Ahead Study::ahead() {
+  refresh();
+  return next;
 }
 
 void Study::take(std::vector<Entry>& chosen, const int more) {
