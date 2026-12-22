@@ -40,7 +40,7 @@ std::vector<GrammarRow> grammarPage(Store& store, const int source, const int fi
   });
   return out;
 }
-std::string grammarEntryPath(const std::string& id) { return "/sumitsubo/deck/grammar/e/" + id + ".txt"; }
+std::string grammarEntryPath(const std::string& id) { return "/sumitsubo/deck/grammar/e/" + id + ".entry"; }
 
 namespace {
 constexpr const char* PHRASES_FILE = "/sumitsubo/deck/phrases.tsv";

@@ -31,7 +31,8 @@ int phraseCount(Store& store);
 std::vector<PhraseRow> phrasePage(Store& store, int first, int n);
 
 // What your own grammar dictionaries say about a pattern, as plain text (decks from desktop
-// 0.19.0, when you have such a dictionary): /sumitsubo/deck/grammar/e/<pattern id>.txt.
+// 0.19.0, when you have such a dictionary): /sumitsubo/deck/grammar/e/<pattern id>.entry (from desktop 0.20.0;
+// not .txt, which the Library of a reader before this change lists as a book).
 std::string grammarEntryPath(const std::string& id);
 
 std::string grammarPath(int source);

@@ -1181,7 +1181,7 @@ Rules that follow from this:
   acts on it at the next sync, then writes `marks_lines` into `deck.ini`. Lines past that count
   are laid over what the deck's lists say (column 6 of a grammar list, column 4 of
   `phrases.tsv`), so a mark shows at once. The grammar lists carry the pattern id in column 5;
-  `grammar/e/<id>.txt` is the user's dictionary text for a pattern (plain text, at most about
+  `grammar/e/<id>.entry` is the user's dictionary text for a pattern (plain text, at most about
   5,000 characters, wrapped into lines only while its screen is open). `phrases.tsv` is read a
   page at a time like the grammar lists. A deck from before this has none of these files and the
   screens say so or leave the buttons out.
